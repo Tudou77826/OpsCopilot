@@ -10,6 +10,7 @@ import {
     TbStarFilled,
     TbArrowLeft,
     TbRefresh,
+    TbPlus,
 } from 'react-icons/tb';
 import {
     CountServiceUsage,
@@ -21,6 +22,7 @@ import {
     UpdatePatchIssueStatus,
 } from '../../../wailsjs/go/main/App';
 import { KnowledgeTarget } from '../AI';
+import './knowledgeBrowser.css';
 
 // --- Types ---
 
@@ -76,16 +78,27 @@ interface UserFeedback {
 
 type ViewMode = 'tree' | 'detail' | 'newIssue';
 type DetailTab = 'content' | 'rating' | 'issues';
+type DocTypeFilter = 'all' | 'sop' | 'archive';
+
+const AUTO_EXPAND_THRESHOLD = 20;
+const MAX_VISIBLE_KEYWORDS = 3;
 
 // --- Helpers ---
 
 const patchIdFromEntry = (entry: ScenarioEntry): string => {
-    // Extract a stable ID from file + lineStart (matching patch ID format)
     return `${entry.file}#L${entry.lineStart}`;
 };
 
+const isArchiveType = (type: string): boolean => type === 'archive';
+
+const matchesDocFilter = (entry: ScenarioEntry, filter: DocTypeFilter): boolean => {
+    if (filter === 'all') return true;
+    return filter === 'archive' ? isArchiveType(entry.type) : !isArchiveType(entry.type);
+};
+
 const avgRating = (feedbacks: UserFeedback[]): { avg: number; count: number } => {
-    let sum = 0, count = 0;
+    let sum = 0;
+    let count = 0;
     for (const fb of feedbacks) {
         if (fb.rating && fb.rating.score > 0) {
             sum += fb.rating.score;
@@ -105,13 +118,41 @@ const formatDate = (ts: string): string => {
     }
 };
 
+const normalizeKnowledgePath = (value: string) => value.replace(/\\/g, '/').replace(/^\.\//, '').toLowerCase();
+
+const computeInitialExpanded = (parsed: Catalog): { services: Set<string>; modules: Set<string> } => {
+    const services = new Set<string>();
+    const modules = new Set<string>();
+    const total = parsed.services.reduce(
+        (sum, svc) => sum + svc.modules.reduce((mSum, mod) => mSum + mod.scenarios.length, 0),
+        0,
+    );
+
+    if (total <= AUTO_EXPAND_THRESHOLD) {
+        for (const svc of parsed.services) {
+            services.add(svc.name);
+            for (const mod of svc.modules) {
+                modules.add(`${svc.name}/${mod.name}`);
+            }
+        }
+    } else if (parsed.services.length > 0) {
+        const firstSvc = parsed.services[0];
+        services.add(firstSvc.name);
+        for (const mod of firstSvc.modules) {
+            modules.add(`${firstSvc.name}/${mod.name}`);
+        }
+    }
+
+    return { services, modules };
+};
+
 // --- Badge Components ---
 
 const TypeBadge: React.FC<{ type: string }> = ({ type }) => {
-    const colors: Record<string, string> = {
-        bug: 'var(--status-danger-bg)',
-        outdated: 'var(--status-warning-bg)',
-        suggestion: 'var(--status-info-bg)',
+    const variant: Record<string, string> = {
+        bug: 'is-danger',
+        outdated: 'is-warning',
+        suggestion: 'is-info',
     };
     const labels: Record<string, string> = {
         bug: '错误',
@@ -119,20 +160,17 @@ const TypeBadge: React.FC<{ type: string }> = ({ type }) => {
         suggestion: '建议',
     };
     return (
-        <span style={{
-            ...styles.badge,
-            backgroundColor: colors[type] || 'var(--status-muted-bg)',
-        }}>
+        <span className={`kb-status-badge ${variant[type] || 'is-muted'}`}>
             {labels[type] || type}
         </span>
     );
 };
 
 const PriorityBadge: React.FC<{ priority: string }> = ({ priority }) => {
-    const colors: Record<string, string> = {
-        high: 'var(--status-danger-bg)',
-        medium: 'var(--status-warning-bg)',
-        low: 'var(--status-muted-bg)',
+    const variant: Record<string, string> = {
+        high: 'is-danger',
+        medium: 'is-warning',
+        low: 'is-muted',
     };
     const labels: Record<string, string> = {
         high: '高',
@@ -140,20 +178,17 @@ const PriorityBadge: React.FC<{ priority: string }> = ({ priority }) => {
         low: '低',
     };
     return (
-        <span style={{
-            ...styles.badge,
-            backgroundColor: colors[priority] || 'var(--status-muted-bg)',
-        }}>
+        <span className={`kb-status-badge ${variant[priority] || 'is-muted'}`}>
             {labels[priority] || priority}
         </span>
     );
 };
 
 const StatusBadge: React.FC<{ status: string }> = ({ status }) => {
-    const colors: Record<string, string> = {
-        open: 'var(--status-warning-bg)',
-        resolved: 'var(--status-success-bg)',
-        wontfix: 'var(--status-muted-bg)',
+    const variant: Record<string, string> = {
+        open: 'is-warning',
+        resolved: 'is-success',
+        wontfix: 'is-muted',
     };
     const labels: Record<string, string> = {
         open: '待处理',
@@ -161,24 +196,17 @@ const StatusBadge: React.FC<{ status: string }> = ({ status }) => {
         wontfix: '不处理',
     };
     return (
-        <span style={{
-            ...styles.badge,
-            backgroundColor: colors[status] || 'var(--status-muted-bg)',
-        }}>
+        <span className={`kb-status-badge ${variant[status] || 'is-muted'}`}>
             {labels[status] || status}
         </span>
     );
 };
 
 const DocTypeBadge: React.FC<{ type: string }> = ({ type }) => {
+    const archive = isArchiveType(type);
     return (
-        <span style={{
-            ...styles.badge,
-            backgroundColor: type === 'archive' ? 'var(--status-purple-bg)' : 'var(--status-teal-bg)',
-            fontSize: '10px',
-            padding: '1px 6px',
-        }}>
-            {type === 'archive' ? '归档' : 'SOP'}
+        <span className={`kb-doc-badge ${archive ? 'is-archive' : 'is-sop'}`}>
+            {archive ? '归档' : 'SOP'}
         </span>
     );
 };
@@ -192,7 +220,7 @@ const StarRating: React.FC<{
 }> = ({ score, onChange, size = 18 }) => {
     const [hover, setHover] = useState(0);
     return (
-        <span style={{ display: 'inline-flex', gap: '2px' }}>
+        <span style={{ display: 'inline-flex', gap: '2px', alignItems: 'center' }}>
             {[1, 2, 3, 4, 5].map(i => (
                 <span
                     key={i}
@@ -205,7 +233,7 @@ const StarRating: React.FC<{
                     onMouseLeave={() => setHover(0)}
                 >
                     {TbStarFilled({
-                        size: size,
+                        size,
                         style: {
                             color: i <= (hover || score) ? 'var(--star-active)' : 'var(--text-disabled)',
                         },
@@ -216,18 +244,134 @@ const StarRating: React.FC<{
     );
 };
 
+// --- Scenario Card Component ---
+
+const parseTitleAndDate = (rawTitle: string): { text: string; date?: string } => {
+    const cleaned = rawTitle.replace(/\s+/g, ' ').trim();
+    const match = cleaned.match(/^(.*?)\s*[-—–]\s*(\d{4}-\d{2}-\d{2})(?:\s*排查记录)?\s*$/);
+    if (match && match[1].trim()) {
+        return { text: match[1].trim(), date: match[2] };
+    }
+    return { text: cleaned };
+};
+
+const isRedundantPhenomena = (title: string, phenomena?: string): boolean => {
+    if (!phenomena) return true;
+    const norm = (s: string) => s.replace(/[\s，。、；：！？,.;:!?'"“”‘’()（）\[\]【】\-—…]+/g, '').toLowerCase();
+    const nt = norm(parseTitleAndDate(title).text);
+    const np = norm(phenomena);
+    if (!np) return true;
+    if (nt === np) return true;
+    // 比较开头片段：当标题本身就是现象原文（或截断版）时，前 12 个有效字符完全一致即可判定重复
+    const prefixLen = Math.min(12, nt.length, np.length);
+    if (prefixLen >= 8 && nt.slice(0, prefixLen) === np.slice(0, prefixLen)) {
+        return true;
+    }
+    return false;
+};
+
+/**
+ * 清洗详情页 Markdown 顶部与卡片头部/正文章节重复的索引元数据块：
+ * 1) 开头的「字段 / 值（微服务、模块）」表格（已展示在面包屑）
+ * 2) 开头的「场景：...」标题及其紧随的「- 现象 / - 关键词 / - 涉及组件」索引列表（若后续已有正文章节）
+ */
+const cleanScenarioMarkdown = (raw: string): string => {
+    let text = raw.replace(/\r\n/g, '\n').trim();
+    if (!text) return text;
+
+    // 1. 剥离顶部的 微服务/模块 元数据表
+    text = text.replace(
+        /^\|\s*字段\s*\|\s*值\s*\|\n\|[\s\-:|]+\|\n(?:\|\s*(?:微服务|模块|服务)\s*\|[^\n]*\n?)+\s*/,
+        '',
+    );
+
+    // 2. 剥离顶部的「### 场景：...」标题（详情页头部已展示完整标题）
+    text = text.replace(/^#{1,4}\s*场景[:：][^\n]*\n+/, '');
+
+    // 3. 若紧随其后是索引列表（现象/关键词/涉及组件），且正文下方已包含「## 关键词 / ## 问题现象 / ## 排查」等章节，则去掉重复索引列表
+    const metaListMatch = text.match(/^(?:[-*]\s*\*{0,2}(?:现象|关键词|涉及组件)\*{0,2}[:：][^\n]*\n?)+\n*/);
+    if (metaListMatch) {
+        const rest = text.slice(metaListMatch[0].length).trim();
+        if (/^#{1,4}\s*(?:关键词|问题现象|现象|涉及组件|根因|排查|解决方案|处理步骤)/m.test(rest)) {
+            text = rest;
+        }
+    }
+
+    return text.trim() || raw;
+};
+
+const ScenarioCard: React.FC<{
+    entry: ScenarioEntry;
+    breadcrumb?: { service: string; module: string };
+    onOpen: () => void;
+}> = ({ entry, breadcrumb, onOpen }) => {
+    const keywords = entry.keywords || [];
+    const visibleKeywords = keywords.slice(0, MAX_VISIBLE_KEYWORDS);
+    const hiddenCount = keywords.length - visibleKeywords.length;
+    const archive = isArchiveType(entry.type);
+    const { text: displayTitle, date } = parseTitleAndDate(entry.title);
+    const showPhenomena = !isRedundantPhenomena(entry.title, entry.phenomena);
+
+    return (
+        <div
+            role="button"
+            tabIndex={0}
+            className={`kb-scenario-card ${archive ? 'is-archive' : ''}`}
+            onClick={onOpen}
+            onKeyDown={e => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    onOpen();
+                }
+            }}
+        >
+            <div className="kb-card-top">
+                <span className="kb-card-title" title={entry.title}>
+                    {displayTitle}
+                </span>
+                <DocTypeBadge type={entry.type} />
+            </div>
+
+            {breadcrumb && (
+                <div className="kb-card-breadcrumb">
+                    <span>{breadcrumb.service}</span>
+                    <span className="kb-card-breadcrumb-sep">/</span>
+                    <span>{breadcrumb.module}</span>
+                </div>
+            )}
+
+            {showPhenomena && (
+                <div className="kb-card-phenomena" title={entry.phenomena}>
+                    {entry.phenomena}
+                </div>
+            )}
+
+            {(visibleKeywords.length > 0 || date) && (
+                <div className="kb-keyword-list">
+                    {visibleKeywords.map((kw, ki) => (
+                        <span key={ki} className="kb-keyword" title={kw}>{kw}</span>
+                    ))}
+                    {hiddenCount > 0 && (
+                        <span className="kb-keyword-more">+{hiddenCount}</span>
+                    )}
+                    {date && <span className="kb-card-date">{date}</span>}
+                </div>
+            )}
+        </div>
+    );
+};
+
 // --- Main Component ---
 
 interface KnowledgeBrowserProps {
     target?: KnowledgeTarget | null;
 }
 
-const normalizeKnowledgePath = (value: string) => value.replace(/\\/g, '/').replace(/^\.\//, '').toLowerCase();
-
 const KnowledgeBrowser: React.FC<KnowledgeBrowserProps> = ({ target }) => {
     const [view, setView] = useState<ViewMode>('tree');
     const [detailTab, setDetailTab] = useState<DetailTab>('content');
     const [searchQuery, setSearchQuery] = useState('');
+    const [typeFilter, setTypeFilter] = useState<DocTypeFilter>('all');
     const [catalog, setCatalog] = useState<Catalog | null>(null);
     const [loading, setLoading] = useState(false);
     const [error, setError] = useState('');
@@ -265,6 +409,9 @@ const KnowledgeBrowser: React.FC<KnowledgeBrowserProps> = ({ target }) => {
             const data = await GetKnowledgeTree();
             const parsed = JSON.parse(data) as Catalog;
             setCatalog(parsed);
+            const initial = computeInitialExpanded(parsed);
+            setExpandedServices(initial.services);
+            setExpandedModules(initial.modules);
         } catch (e: any) {
             setError('加载知识库失败: ' + (e.message || e));
         } finally {
@@ -303,7 +450,6 @@ const KnowledgeBrowser: React.FC<KnowledgeBrowserProps> = ({ target }) => {
         setRatingSubmitted(false);
         setDetailLoading(true);
 
-        // Load scenario content (only the selected section, not the whole file)
         try {
             const resp = JSON.parse(await GetKnowledgeScenarioContent(entry.file, entry.lineStart, entry.lineEnd));
             if (resp.success) {
@@ -311,11 +457,10 @@ const KnowledgeBrowser: React.FC<KnowledgeBrowserProps> = ({ target }) => {
             } else {
                 setFileContent('加载失败: ' + (resp.error || '未知错误'));
             }
-        } catch (e: any) {
+        } catch {
             setFileContent('加载失败');
         }
 
-        // Load feedback
         const pid = patchIdFromEntry(entry);
         try {
             const resp = JSON.parse(await GetPatchFeedback(pid));
@@ -376,7 +521,6 @@ const KnowledgeBrowser: React.FC<KnowledgeBrowserProps> = ({ target }) => {
             const pid = patchIdFromEntry(selectedEntry);
             await RatePatch(pid, myScore, myComment);
             setRatingSubmitted(true);
-            // Refresh feedback
             const resp = JSON.parse(await GetPatchFeedback(pid));
             setFeedbackList(resp.feedback || []);
         } catch (e: any) {
@@ -393,7 +537,6 @@ const KnowledgeBrowser: React.FC<KnowledgeBrowserProps> = ({ target }) => {
         try {
             const pid = patchIdFromEntry(selectedEntry);
             await ReportPatchIssue(pid, issueType, issuePriority, issueTitle, issueDesc);
-            // Refresh feedback
             const resp = JSON.parse(await GetPatchFeedback(pid));
             setFeedbackList(resp.feedback || []);
             setView('detail');
@@ -419,6 +562,77 @@ const KnowledgeBrowser: React.FC<KnowledgeBrowserProps> = ({ target }) => {
         }
     };
 
+    // --- Counts & Filtered Tree ---
+    const counts = useMemo(() => {
+        let all = 0;
+        let sop = 0;
+        let archive = 0;
+        if (catalog) {
+            for (const svc of catalog.services) {
+                for (const mod of svc.modules) {
+                    for (const entry of mod.scenarios) {
+                        all++;
+                        if (isArchiveType(entry.type)) {
+                            archive++;
+                        } else {
+                            sop++;
+                        }
+                    }
+                }
+            }
+        }
+        return { all, sop, archive };
+    }, [catalog]);
+
+    const filteredServices = useMemo(() => {
+        if (!catalog) return [];
+        const result: ServiceEntry[] = [];
+        for (const svc of catalog.services) {
+            const modules: ModuleEntry[] = [];
+            for (const mod of svc.modules) {
+                const scenarios = mod.scenarios.filter(entry => matchesDocFilter(entry, typeFilter));
+                if (scenarios.length > 0) {
+                    modules.push({ name: mod.name, scenarios });
+                }
+            }
+            if (modules.length > 0) {
+                result.push({ name: svc.name, modules });
+            }
+        }
+        return result;
+    }, [catalog, typeFilter]);
+
+    const allExpanded = useMemo(() => {
+        if (filteredServices.length === 0) return false;
+        for (const svc of filteredServices) {
+            if (!expandedServices.has(svc.name)) return false;
+            if (svc.modules.length > 1) {
+                for (const mod of svc.modules) {
+                    if (!expandedModules.has(`${svc.name}/${mod.name}`)) return false;
+                }
+            }
+        }
+        return true;
+    }, [filteredServices, expandedServices, expandedModules]);
+
+    const toggleExpandAll = () => {
+        if (allExpanded) {
+            setExpandedServices(new Set());
+            setExpandedModules(new Set());
+        } else {
+            const services = new Set<string>();
+            const modules = new Set<string>();
+            for (const svc of filteredServices) {
+                services.add(svc.name);
+                for (const mod of svc.modules) {
+                    modules.add(`${svc.name}/${mod.name}`);
+                }
+            }
+            setExpandedServices(services);
+            setExpandedModules(modules);
+        }
+    };
+
     // --- Search filter ---
     const matchesSearch = (entry: ScenarioEntry, serviceName: string, moduleName: string): boolean => {
         if (!searchQuery.trim()) return true;
@@ -430,25 +644,24 @@ const KnowledgeBrowser: React.FC<KnowledgeBrowserProps> = ({ target }) => {
             entry.components?.some(c => c.toLowerCase().includes(q)) ||
             serviceName.toLowerCase().includes(q) ||
             moduleName.toLowerCase().includes(q) ||
-            (entry.type === 'archive' ? '归档' : 'sop').includes(q)
+            (isArchiveType(entry.type) ? '归档' : 'sop').includes(q)
         );
     };
 
-    // Memoized search results to avoid O(n*m*k) recomputation on every render
     const searchResults = useMemo(() => {
         if (!catalog || !searchQuery.trim()) return null;
         const results: { svc: string; mod: string; entry: ScenarioEntry }[] = [];
         for (const svc of catalog.services) {
             for (const mod of svc.modules) {
                 for (const entry of mod.scenarios) {
-                    if (matchesSearch(entry, svc.name, mod.name)) {
+                    if (matchesDocFilter(entry, typeFilter) && matchesSearch(entry, svc.name, mod.name)) {
                         results.push({ svc: svc.name, mod: mod.name, entry });
                     }
                 }
             }
         }
         return results;
-    }, [searchQuery, catalog]);
+    }, [searchQuery, catalog, typeFilter]);
 
     const countSearch = () => {
         if (!searchQuery.trim() || searchResults === null) return;
@@ -458,138 +671,207 @@ const KnowledgeBrowser: React.FC<KnowledgeBrowserProps> = ({ target }) => {
 
     // --- Render: Tree View ---
     const renderTree = () => {
-        if (loading) return <div style={styles.emptyState}>加载中...</div>;
-        if (error && !catalog) return <div style={{ ...styles.emptyState, color: 'var(--severity-danger)' }}>{error}</div>;
+        if (loading) return <div className="kb-empty-state">加载中...</div>;
+        if (error && !catalog) {
+            return <div className="kb-empty-state" style={{ color: 'var(--severity-danger)' }}>{error}</div>;
+        }
         if (!catalog || !catalog.services?.length) {
-            return <div style={styles.emptyState}>知识库为空，请先归档排查记录</div>;
+            return <div className="kb-empty-state">知识库为空，请先归档排查记录</div>;
         }
 
         const hasQuery = searchQuery.trim().length > 0;
+        const filterItems: { key: DocTypeFilter; label: string; count: number }[] = [
+            { key: 'all', label: '全部', count: counts.all },
+            { key: 'sop', label: 'SOP', count: counts.sop },
+            { key: 'archive', label: '归档', count: counts.archive },
+        ];
 
         return (
-            <div style={styles.treeContainer}>
-                {/* Search box */}
-                <div style={styles.searchBox}>
-                    {TbSearch({ size: 14, style: styles.searchIcon })}
-                    <input
-                        style={styles.searchInput}
-                        placeholder="搜索知识库..."
-                        value={searchQuery}
-                        onChange={e => setSearchQuery(e.target.value)}
- onKeyDown={e => { if (e.key === "Enter" && !e.nativeEvent.isComposing) countSearch(); }}
-                    />
-                    <button style={styles.searchClear} onClick={countSearch} title="搜索（Enter）">{TbSearch({ size: 14 })}</button>
- <button style={styles.searchClear} onClick={loadCatalog} title="刷新">
-                        {TbRefresh({ size: 14 })}
-                    </button>
-                    {searchQuery && (
-                        <button style={styles.searchClear} onClick={() => setSearchQuery('')}>{TbX({ size: 12 })}</button>
-                    )}
-                </div>
-
-                {/* Stats summary */}
-                {!hasQuery && (
-                    <div style={styles.statsRow}>
-                        <span>{catalog.services.length} 个服务</span>
-                        <span style={styles.statsDot}>·</span>
-                        <span>{catalog.services.reduce((s, svc) => s + svc.modules.length, 0)} 个模块</span>
-                        <span style={styles.statsDot}>·</span>
-                        <span>{catalog.services.reduce((s, svc) => s + svc.modules.reduce((s2, m) => s2 + m.scenarios.length, 0), 0)} 个场景</span>
+            <>
+                {/* Sticky top toolbar */}
+                <div className="kb-toolbar">
+                    <div className="kb-search-row">
+                        <div className="kb-search-box">
+                            <span className="kb-search-icon" aria-hidden="true">
+                                {TbSearch({ size: 14 })}
+                            </span>
+                            <input
+                                className="kb-search-input"
+                                placeholder="搜索标题、现象、关键词或服务..."
+                                value={searchQuery}
+                                onChange={e => setSearchQuery(e.target.value)}
+                                onKeyDown={e => {
+                                    if (e.key === 'Enter' && !e.nativeEvent.isComposing) countSearch();
+                                }}
+                            />
+                            {searchQuery && (
+                                <button
+                                    type="button"
+                                    className="kb-icon-btn"
+                                    onClick={() => setSearchQuery('')}
+                                    aria-label="清空搜索"
+                                    title="清空"
+                                >
+                                    {TbX({ size: 13 })}
+                                </button>
+                            )}
+                        </div>
+                        <button
+                            type="button"
+                            className="kb-icon-btn kb-refresh-btn"
+                            onClick={loadCatalog}
+                            aria-label="刷新知识库"
+                            title="刷新"
+                        >
+                            {TbRefresh({ size: 15 })}
+                        </button>
                     </div>
-                )}
 
-                {hasQuery && searchResults && (
-                    searchResults.length === 0
-                        ? <div style={styles.emptyState}>没有匹配「{searchQuery}」的记录</div>
-                        : <div style={styles.searchResults}>
-                            <div style={styles.searchResultCount}>{searchResults.length} 条匹配</div>
-                            {searchResults.map(({ svc, mod, entry }, idx) => (
-                                <div key={idx} style={styles.scenarioCard} onClick={() => openDetail(entry, svc, mod)}>
-                                    <div style={styles.scenarioHeader}>
-                                        <DocTypeBadge type={entry.type} />
-                                        <span style={styles.scenarioTitle} title={entry.title}>
-                                            {entry.title.length > 50 ? entry.title.slice(0, 50) + '...' : entry.title}
-                                        </span>
-                                    </div>
-                                    <div style={styles.scenarioMetaLine}>
-                                        <span style={styles.scenarioServiceTag}>{svc}</span>
-                                        <span style={styles.scenarioModTag}>{mod}</span>
-                                    </div>
-                                    {entry.phenomena && (
-                                        <div style={styles.scenarioPhenomena}>
-                                            {entry.phenomena.length > 100 ? entry.phenomena.slice(0, 100) + '...' : entry.phenomena}
-                                        </div>
-                                    )}
-                                    {entry.keywords?.length > 0 && (
-                                        <div style={styles.keywordList}>
-                                            {entry.keywords.slice(0, 8).map((kw, ki) => (
-                                                <span key={ki} style={styles.keyword}>{kw}</span>
-                                            ))}
-                                            {entry.keywords.length > 8 && (
-                                                <span style={styles.keywordMore}>+{entry.keywords.length - 8}</span>
-                                            )}
-                                        </div>
-                                    )}
-                                </div>
+                    <div className="kb-filter-row">
+                        <div className="kb-filter-pills" role="group" aria-label="文档类型筛选">
+                            {filterItems.map(item => (
+                                <button
+                                    key={item.key}
+                                    type="button"
+                                    className={`kb-filter-pill ${typeFilter === item.key ? 'is-active' : ''}`}
+                                    aria-pressed={typeFilter === item.key}
+                                    onClick={() => setTypeFilter(item.key)}
+                                >
+                                    <span>{item.label}</span>
+                                    <span className="kb-filter-pill-count">{item.count}</span>
+                                </button>
                             ))}
                         </div>
-                )}
 
-                {!hasQuery && catalog.services.map(svc => (
-                    <div key={svc.name}>
-                        <div className="kb-tree-node" style={styles.treeNode} onClick={() => toggleService(svc.name)}>
-                            {expandedServices.has(svc.name)
-                                ? TbChevronDown({ size: 12, style: styles.expandIcon })
-                                : TbChevronRight({ size: 12, style: styles.expandIcon })
-                            }
-                            <span style={styles.serviceName}>{svc.name}</span>
-                            <span style={styles.countBadge}>
-                                {svc.modules.reduce((sum, m) => sum + m.scenarios.length, 0)}
-                            </span>
-                        </div>
-                        {expandedServices.has(svc.name) && svc.modules.map(mod => {
-                            const modKey = `${svc.name}/${mod.name}`;
-                            return (
-                                <div key={modKey}>
-                                    <div className="kb-tree-node" style={{ ...styles.treeNode, paddingLeft: '20px' }} onClick={() => toggleModule(modKey)}>
-                                        {expandedModules.has(modKey)
-                                            ? TbChevronDown({ size: 12, style: styles.expandIcon })
-                                            : TbChevronRight({ size: 12, style: styles.expandIcon })
+                        {hasQuery && searchResults ? (
+                            <span className="kb-match-summary">{searchResults.length} 条匹配</span>
+                        ) : (
+                            filteredServices.length > 0 && (
+                                <button
+                                    type="button"
+                                    className="kb-toggle-all-btn"
+                                    onClick={toggleExpandAll}
+                                >
+                                    {allExpanded ? '收起全部' : '展开全部'}
+                                </button>
+                            )
+                        )}
+                    </div>
+                </div>
+
+                {/* Scrollable list */}
+                <div className="kb-list-scroll">
+                    {hasQuery && searchResults && (
+                        searchResults.length === 0 ? (
+                            <div className="kb-empty-state">没有匹配「{searchQuery}」的记录</div>
+                        ) : (
+                            <div className="kb-card-list">
+                                {searchResults.map(({ svc, mod, entry }, idx) => (
+                                    <ScenarioCard
+                                        key={`${entry.file}-${entry.lineStart}-${idx}`}
+                                        entry={entry}
+                                        breadcrumb={{ service: svc, module: mod }}
+                                        onOpen={() => openDetail(entry, svc, mod)}
+                                    />
+                                ))}
+                            </div>
+                        )
+                    )}
+
+                    {!hasQuery && filteredServices.length === 0 && (
+                        <div className="kb-empty-state">当前筛选条件下暂无知识记录</div>
+                    )}
+
+                    {!hasQuery && filteredServices.map(svc => {
+                        const svcExpanded = expandedServices.has(svc.name);
+                        const svcCount = svc.modules.reduce((sum, m) => sum + m.scenarios.length, 0);
+                        const singleModule = svc.modules.length === 1 ? svc.modules[0] : null;
+                        return (
+                            <div key={svc.name} className="kb-service-group">
+                                <div
+                                    role="button"
+                                    tabIndex={0}
+                                    className="kb-service-header"
+                                    aria-expanded={svcExpanded}
+                                    onClick={() => toggleService(svc.name)}
+                                    onKeyDown={e => {
+                                        if (e.key === 'Enter' || e.key === ' ') {
+                                            e.preventDefault();
+                                            toggleService(svc.name);
                                         }
-                                        <span style={styles.moduleName}>{mod.name}</span>
-                                        <span style={styles.countBadge}>{mod.scenarios.length}</span>
+                                    }}
+                                >
+                                    <span className="kb-chevron">
+                                        {svcExpanded ? TbChevronDown({ size: 13 }) : TbChevronRight({ size: 13 })}
+                                    </span>
+                                    <span className="kb-service-title-wrap" title={singleModule ? `${svc.name} / ${singleModule.name}` : svc.name}>
+                                        <span className="kb-service-name">{svc.name}</span>
+                                        {singleModule && (
+                                            <>
+                                                <span className="kb-service-sep">/</span>
+                                                <span className="kb-service-submod">{singleModule.name}</span>
+                                            </>
+                                        )}
+                                    </span>
+                                    <span className="kb-count-pill">{svcCount}</span>
+                                </div>
+
+                                {svcExpanded && singleModule && (
+                                    <div className="kb-card-list">
+                                        {singleModule.scenarios.map((entry, idx) => (
+                                            <ScenarioCard
+                                                key={`${entry.file}-${entry.lineStart}-${idx}`}
+                                                entry={entry}
+                                                onOpen={() => openDetail(entry, svc.name, singleModule.name)}
+                                            />
+                                        ))}
                                     </div>
-                                    {expandedModules.has(modKey) && mod.scenarios.map((entry, idx) => (
-                                        <div
-                                            key={idx}
-                                            className="kb-scenario-card"
-                                            style={styles.scenarioCard}
-                                            onClick={() => openDetail(entry, svc.name, mod.name)}
-                                        >
-                                            <div style={styles.scenarioHeader}>
-                                                <DocTypeBadge type={entry.type} />
-                                                <span style={styles.scenarioTitle} title={entry.title}>
-                                                    {entry.title.length > 60 ? entry.title.slice(0, 60) + '...' : entry.title}
+                                )}
+
+                                {svcExpanded && !singleModule && svc.modules.map(mod => {
+                                    const modKey = `${svc.name}/${mod.name}`;
+                                    const modExpanded = expandedModules.has(modKey);
+                                    return (
+                                        <div key={modKey} className="kb-module-group">
+                                            <div
+                                                role="button"
+                                                tabIndex={0}
+                                                className="kb-module-header"
+                                                aria-expanded={modExpanded}
+                                                onClick={() => toggleModule(modKey)}
+                                                onKeyDown={e => {
+                                                    if (e.key === 'Enter' || e.key === ' ') {
+                                                        e.preventDefault();
+                                                        toggleModule(modKey);
+                                                    }
+                                                }}
+                                            >
+                                                <span className="kb-chevron">
+                                                    {modExpanded ? TbChevronDown({ size: 12 }) : TbChevronRight({ size: 12 })}
                                                 </span>
+                                                <span className="kb-module-name" title={mod.name}>{mod.name}</span>
+                                                <span className="kb-count-pill">{mod.scenarios.length}</span>
                                             </div>
-                                            {entry.keywords?.length > 0 && (
-                                                <div style={styles.keywordList}>
-                                                    {entry.keywords.slice(0, 8).map((kw, ki) => (
-                                                        <span key={ki} style={styles.keyword}>{kw}</span>
+
+                                            {modExpanded && (
+                                                <div className="kb-card-list">
+                                                    {mod.scenarios.map((entry, idx) => (
+                                                        <ScenarioCard
+                                                            key={`${entry.file}-${entry.lineStart}-${idx}`}
+                                                            entry={entry}
+                                                            onOpen={() => openDetail(entry, svc.name, mod.name)}
+                                                        />
                                                     ))}
-                                                    {entry.keywords.length > 8 && (
-                                                        <span style={styles.keywordMore}>+{entry.keywords.length - 8}</span>
-                                                    )}
                                                 </div>
                                             )}
                                         </div>
-                                    ))}
-                                </div>
-                            );
-                        })}
-                    </div>
-                ))}
-            </div>
+                                    );
+                                })}
+                            </div>
+                        );
+                    })}
+                </div>
+            </>
         );
     };
 
@@ -598,158 +880,185 @@ const KnowledgeBrowser: React.FC<KnowledgeBrowserProps> = ({ target }) => {
         if (!selectedEntry) return null;
 
         if (detailLoading) {
-            return <div style={styles.detailContainer}><div style={styles.emptyState}>加载中...</div></div>;
+            return (
+                <div className="kb-detail-container">
+                    <div className="kb-empty-state">加载中...</div>
+                </div>
+            );
         }
 
         const allFeedback = feedbackList;
         const { avg, count } = avgRating(allFeedback);
         const allIssues = allFeedback.flatMap(fb => fb.issues || []);
         const openCount = allIssues.filter(i => i.status === 'open').length;
+        const { text: detailTitleText, date: detailDate } = parseTitleAndDate(selectedEntry.title);
+        const displayMarkdown = cleanScenarioMarkdown(fileContent);
 
         return (
-            <div style={styles.detailContainer}>
-                {/* Header */}
-                <div style={styles.detailHeader}>
-                    <IconButton label="返回知识库" onClick={() => { setView('tree'); setError(''); }}><TbArrowLeft size={18} /></IconButton>
-                    <span style={styles.detailTitle} title={selectedEntry.title}>
-                        {selectedEntry.title.length > 80
-                            ? selectedEntry.title.slice(0, 80) + '...'
-                            : selectedEntry.title}
-                    </span>
+            <div className="kb-detail-container">
+                {/* Compact merged header */}
+                <div className="kb-detail-header">
+                    <div className="kb-detail-nav">
+                        <IconButton label="返回知识库" onClick={() => { setView('tree'); setError(''); }}>
+                            <TbArrowLeft size={17} />
+                        </IconButton>
+                        <div className="kb-detail-breadcrumb" title={`${selectedService} / ${selectedModule}`}>
+                            <span className="kb-detail-breadcrumb-item">{selectedService}</span>
+                            <span className="kb-card-breadcrumb-sep">/</span>
+                            <span className="kb-detail-breadcrumb-item">{selectedModule}</span>
+                        </div>
+                        <div className="kb-detail-badges">
+                            {detailDate && <span className="kb-detail-date">{detailDate}</span>}
+                            {count > 0 && (
+                                <span className="kb-detail-rating-pill" title={`平均评分 ${avg.toFixed(1)}（${count} 人）`}>
+                                    {TbStarFilled({ size: 12 })}
+                                    {avg.toFixed(1)}
+                                </span>
+                            )}
+                            <DocTypeBadge type={selectedEntry.type} />
+                        </div>
+                    </div>
+
+                    <h3 className="kb-detail-title" title={selectedEntry.title}>
+                        {detailTitleText}
+                    </h3>
+
+                    <div className="kb-segmented-tabs" role="tablist" aria-label="知识详情视图">
+                        <button
+                            type="button"
+                            role="tab"
+                            aria-selected={detailTab === 'content'}
+                            className={`kb-segmented-tab ${detailTab === 'content' ? 'is-active' : ''}`}
+                            onClick={() => setDetailTab('content')}
+                        >
+                            <span>内容</span>
+                        </button>
+                        <button
+                            type="button"
+                            role="tab"
+                            aria-selected={detailTab === 'rating'}
+                            className={`kb-segmented-tab ${detailTab === 'rating' ? 'is-active' : ''}`}
+                            onClick={() => setDetailTab('rating')}
+                        >
+                            <span>评分</span>
+                            {count > 0 && <span className="kb-tab-count">{count}</span>}
+                        </button>
+                        <button
+                            type="button"
+                            role="tab"
+                            aria-selected={detailTab === 'issues'}
+                            className={`kb-segmented-tab ${detailTab === 'issues' ? 'is-active' : ''}`}
+                            onClick={() => setDetailTab('issues')}
+                        >
+                            <span>Issue</span>
+                            {openCount > 0 && <span className="kb-tab-count">{openCount}</span>}
+                        </button>
+                    </div>
                 </div>
 
-                {/* Metadata */}
-                <div style={styles.metaRow}>
-                    <span style={styles.metaItem}>
-                        <span style={styles.metaLabel}>服务:</span> {selectedService}
-                    </span>
-                    <span style={styles.metaItem}>
-                        <span style={styles.metaLabel}>模块:</span> {selectedModule}
-                    </span>
-                    <DocTypeBadge type={selectedEntry.type} />
-                    {count > 0 && (
-                        <span style={styles.metaRating}>
-                            <StarRating score={Math.round(avg)} size={12} /> {avg.toFixed(1)}
-                        </span>
-                    )}
-                    {openCount > 0 && (
-                        <span style={styles.metaIssueCount}>{openCount} issue</span>
-                    )}
-                </div>
-
-                {/* Sub tabs */}
-                <div style={styles.subTabBar}>
-                    <button
-                        className="kb-sub-tab"
-                        style={{ ...styles.subTab, ...(detailTab === 'content' ? styles.subTabActive : {}) }}
-                        onClick={() => setDetailTab('content')}
-                    >
-                        内容
-                    </button>
-                    <button
-                        className="kb-sub-tab"
-                        style={{ ...styles.subTab, ...(detailTab === 'rating' ? styles.subTabActive : {}) }}
-                        onClick={() => setDetailTab('rating')}
-                    >
-                        评分 {count > 0 ? `(${count})` : ''}
-                    </button>
-                    <button
-                        className="kb-sub-tab"
-                        style={{ ...styles.subTab, ...(detailTab === 'issues' ? styles.subTabActive : {}) }}
-                        onClick={() => setDetailTab('issues')}
-                    >
-                        Issue {openCount > 0 ? `(${openCount})` : ''}
-                    </button>
-                </div>
-
-                {/* Tab content */}
-                <div style={styles.tabContentArea}>
-                    {/* Content tab */}
+                {/* Tab body */}
+                <div className="kb-detail-body">
                     {detailTab === 'content' && (
-                        <div className="message-markdown-content">
+                        <div className="kb-markdown">
                             <ReactMarkdown remarkPlugins={[remarkGfm]}>
-                                {fileContent}
+                                {displayMarkdown}
                             </ReactMarkdown>
                         </div>
                     )}
 
-                    {/* Rating tab */}
                     {detailTab === 'rating' && (
-                        <div style={styles.tabInner}>
+                        <div className="kb-panel-stack">
                             {count > 0 && (
-                                <div style={styles.ratingOverview}>
-                                    <span style={styles.ratingBig}>{avg.toFixed(1)}</span>
-                                    <span style={styles.ratingOutOf}>/5</span>
-                                    <StarRating score={Math.round(avg)} size={16} />
-                                    <span style={styles.ratingCount}>{count} 人评分</span>
+                                <div className="kb-card-surface">
+                                    <div className="kb-rating-overview">
+                                        <span className="kb-rating-big">{avg.toFixed(1)}</span>
+                                        <span className="kb-rating-outof">/ 5</span>
+                                        <StarRating score={Math.round(avg)} size={15} />
+                                        <span className="kb-rating-count">{count} 人评分</span>
+                                    </div>
                                 </div>
                             )}
 
-                            {!ratingSubmitted ? (
-                                <div style={styles.rateRow}>
-                                    <div style={styles.rateStarsRow}>
-                                        <StarRating score={myScore} onChange={setMyScore} />
-                                        {myScore > 0 && <span style={styles.rateScoreLabel}>{myScore} 分</span>}
-                                    </div>
-                                    <input
-                                        style={styles.rateComment}
-                                        placeholder="评价（可选）"
-                                        value={myComment}
-                                        onChange={e => setMyComment(e.target.value)}
-                                    />
-                                    <button
-                                        className="kb-rate-submit"
-                                        style={{ ...styles.submitBtn, ...(myScore > 0 && !submitting ? styles.submitBtnActive : styles.submitBtnDisabled) }}
-                                        disabled={myScore < 1 || submitting}
-                                        onClick={submitRating}
-                                    >
-                                        {submitting ? '提交中...' : '提交评分'}
-                                    </button>
-                                </div>
-                            ) : (
-                                <div style={{ color: 'var(--status-success-bg)', fontSize: '12px', padding: '4px 0' }}>评分已提交</div>
-                            )}
-
-                            <div style={styles.ratingList}>
-                                {allFeedback.filter(fb => fb.rating && fb.rating.score > 0).map((fb, i) => (
-                                    <div key={i} style={styles.ratingItem}>
-                                        <StarRating score={fb.rating!.score} size={12} />
-                                        <span style={styles.ratingUser}>{fb.user}</span>
-                                        {fb.rating!.comment && <span style={styles.ratingComment}>{fb.rating!.comment}</span>}
-                                    </div>
-                                ))}
+                            <div className="kb-card-surface">
+                                <span className="kb-section-label">为本条知识评分</span>
+                                {!ratingSubmitted ? (
+                                    <>
+                                        <div className="kb-rate-stars-row">
+                                            <StarRating score={myScore} onChange={setMyScore} size={20} />
+                                            {myScore > 0 && <span className="kb-rate-score-label">{myScore} 分</span>}
+                                        </div>
+                                        <input
+                                            className="kb-input"
+                                            placeholder="补充使用评价或改进建议（可选）"
+                                            value={myComment}
+                                            onChange={e => setMyComment(e.target.value)}
+                                        />
+                                        <div className="kb-form-actions">
+                                            <button
+                                                type="button"
+                                                className="kb-btn-primary"
+                                                disabled={myScore < 1 || submitting}
+                                                onClick={submitRating}
+                                            >
+                                                {submitting ? '提交中...' : '提交评分'}
+                                            </button>
+                                        </div>
+                                    </>
+                                ) : (
+                                    <div className="kb-success-note">评分已提交，感谢你的反馈</div>
+                                )}
                             </div>
+
+                            {allFeedback.some(fb => fb.rating && fb.rating.score > 0) && (
+                                <div className="kb-rating-list">
+                                    {allFeedback.filter(fb => fb.rating && fb.rating.score > 0).map((fb, i) => (
+                                        <div key={i} className="kb-rating-item">
+                                            <div className="kb-rating-item-top">
+                                                <StarRating score={fb.rating!.score} size={12} />
+                                                <span className="kb-rating-user">{fb.user}</span>
+                                            </div>
+                                            {fb.rating!.comment && (
+                                                <div className="kb-rating-comment">{fb.rating!.comment}</div>
+                                            )}
+                                        </div>
+                                    ))}
+                                </div>
+                            )}
                         </div>
                     )}
 
-                    {/* Issues tab */}
                     {detailTab === 'issues' && (
-                        <div style={styles.tabInner}>
-                            <button className="kb-new-issue-btn" style={styles.newIssueBtnFull} onClick={() => setView('newIssue')}>
-                                + 新建 Issue
+                        <div className="kb-panel-stack">
+                            <button
+                                type="button"
+                                className="kb-btn-outline-accent"
+                                onClick={() => setView('newIssue')}
+                            >
+                                {TbPlus({ size: 14 })}
+                                <span>新建 Issue</span>
                             </button>
 
                             {allIssues.length === 0 ? (
-                                <div style={styles.emptyHint}>暂无 Issue</div>
+                                <div className="kb-empty-state">暂无 Issue 反馈</div>
                             ) : (
                                 allIssues.map((issue, i) => (
-                                    <div key={i} style={styles.issueCard}>
-                                        <div style={styles.issueHeader}>
+                                    <div key={issue.id || i} className="kb-issue-card">
+                                        <div className="kb-issue-header">
                                             <TypeBadge type={issue.type} />
                                             <PriorityBadge priority={issue.priority} />
-                                            <span style={styles.issueTitle}>{issue.title}</span>
+                                            <span className="kb-issue-title">{issue.title}</span>
                                         </div>
                                         {issue.description && (
-                                            <div style={styles.issueDesc}>{issue.description}</div>
+                                            <div className="kb-issue-desc">{issue.description}</div>
                                         )}
-                                        <div style={styles.issueFooter}>
-                                            <span style={styles.issueReporter}>{issue.reporter}</span>
-                                            <span style={styles.issueDate}>{formatDate(issue.timestamp)}</span>
+                                        <div className="kb-issue-footer">
+                                            <span className="kb-issue-reporter">{issue.reporter}</span>
+                                            <span className="kb-issue-date">{formatDate(issue.timestamp)}</span>
                                             <StatusBadge status={issue.status} />
                                             {issue.status === 'open' && (
                                                 <button
+                                                    type="button"
                                                     className="kb-issue-action"
-                                                    style={styles.issueAction}
                                                     onClick={() => updateIssueStatus(issue.id, 'resolved')}
                                                 >
                                                     标记解决
@@ -769,638 +1078,106 @@ const KnowledgeBrowser: React.FC<KnowledgeBrowserProps> = ({ target }) => {
     // --- Render: New Issue Form ---
     const renderNewIssue = () => {
         return (
-            <div style={styles.detailContainer}>
-                <div style={styles.detailHeader}>
-                    <IconButton label="返回知识详情" onClick={() => setView('detail')}><TbArrowLeft size={18} /></IconButton>
-                    <span style={styles.detailTitle}>新建 Issue</span>
+            <div className="kb-detail-container">
+                <div className="kb-detail-header">
+                    <div className="kb-detail-nav">
+                        <IconButton label="返回知识详情" onClick={() => setView('detail')}>
+                            <TbArrowLeft size={17} />
+                        </IconButton>
+                        <h3 className="kb-detail-title">新建 Issue</h3>
+                    </div>
                 </div>
 
-                <div style={styles.formGroup}>
-                    <label style={styles.formLabel}>类型</label>
-                    <select style={styles.formSelect} value={issueType} onChange={e => setIssueType(e.target.value)}>
-                        <option value="bug">错误 - 内容有误</option>
-                        <option value="outdated">过时 - 信息已过时</option>
-                        <option value="suggestion">建议 - 改进建议</option>
-                    </select>
-                </div>
+                <div className="kb-detail-body">
+                    <div className="kb-card-surface">
+                        <div className="kb-form-grid">
+                            <div className="kb-form-group">
+                                <label className="kb-form-label" htmlFor="kb-issue-type">类型</label>
+                                <select
+                                    id="kb-issue-type"
+                                    className="kb-select"
+                                    value={issueType}
+                                    onChange={e => setIssueType(e.target.value)}
+                                >
+                                    <option value="bug">错误 - 内容有误</option>
+                                    <option value="outdated">过时 - 信息已过时</option>
+                                    <option value="suggestion">建议 - 改进建议</option>
+                                </select>
+                            </div>
 
-                <div style={styles.formGroup}>
-                    <label style={styles.formLabel}>优先级</label>
-                    <select style={styles.formSelect} value={issuePriority} onChange={e => setIssuePriority(e.target.value)}>
-                        <option value="high">高</option>
-                        <option value="medium">中</option>
-                        <option value="low">低</option>
-                    </select>
-                </div>
+                            <div className="kb-form-group">
+                                <label className="kb-form-label" htmlFor="kb-issue-priority">优先级</label>
+                                <select
+                                    id="kb-issue-priority"
+                                    className="kb-select"
+                                    value={issuePriority}
+                                    onChange={e => setIssuePriority(e.target.value)}
+                                >
+                                    <option value="high">高</option>
+                                    <option value="medium">中</option>
+                                    <option value="low">低</option>
+                                </select>
+                            </div>
+                        </div>
 
-                <div style={styles.formGroup}>
-                    <label style={styles.formLabel}>标题 *</label>
-                    <input
-                        style={styles.formInput}
-                        value={issueTitle}
-                        onChange={e => setIssueTitle(e.target.value)}
-                        placeholder="简要描述问题"
-                    />
-                </div>
+                        <div className="kb-form-group">
+                            <label className="kb-form-label" htmlFor="kb-issue-title">标题 *</label>
+                            <input
+                                id="kb-issue-title"
+                                className="kb-input"
+                                value={issueTitle}
+                                onChange={e => setIssueTitle(e.target.value)}
+                                placeholder="简要描述问题"
+                            />
+                        </div>
 
-                <div style={styles.formGroup}>
-                    <label style={styles.formLabel}>描述</label>
-                    <textarea
-                        style={styles.formTextarea}
-                        value={issueDesc}
-                        onChange={e => setIssueDesc(e.target.value)}
-                        placeholder="详细描述（可选）"
-                        rows={4}
-                    />
-                </div>
+                        <div className="kb-form-group">
+                            <label className="kb-form-label" htmlFor="kb-issue-desc">描述</label>
+                            <textarea
+                                id="kb-issue-desc"
+                                className="kb-textarea"
+                                value={issueDesc}
+                                onChange={e => setIssueDesc(e.target.value)}
+                                placeholder="详细描述（可选）"
+                                rows={4}
+                            />
+                        </div>
 
-                {error && <div style={styles.formError}>{error}</div>}
+                        {error && <div className="kb-error-bar" style={{ margin: 0 }}>{error}</div>}
 
-                <div style={styles.formActions}>
-                    <button style={styles.cancelBtn} onClick={() => setView('detail')}>取消</button>
-                    <button
-                        style={{
-                            ...styles.submitBtn,
-                            opacity: issueTitle.trim() ? 1 : 0.4,
-                        }}
-                        disabled={!issueTitle.trim() || submitting}
-                        onClick={submitIssue}
-                    >
-                        {submitting ? '提交中...' : '提交'}
-                    </button>
+                        <div className="kb-form-actions">
+                            <button
+                                type="button"
+                                className="kb-btn-secondary"
+                                onClick={() => setView('detail')}
+                            >
+                                取消
+                            </button>
+                            <button
+                                type="button"
+                                className="kb-btn-primary"
+                                disabled={!issueTitle.trim() || submitting}
+                                onClick={submitIssue}
+                            >
+                                {submitting ? '提交中...' : '提交'}
+                            </button>
+                        </div>
+                    </div>
                 </div>
             </div>
         );
     };
 
     return (
-        <div style={styles.container}>
-            <style>{`
-                .kb-scenario-card:hover {
-                    border-color: var(--accent) !important;
-                    background-color: var(--bg-hover) !important;
-                }
-                .kb-tree-node:hover {
-                    background-color: var(--bg-elevated) !important;
-                }
-                .kb-sub-tab:hover {
-                    color: var(--text-secondary) !important;
-                }
-                .kb-back-btn:hover {
-                    background-color: var(--bg-hover) !important;
-                    border-color: var(--border-strong) !important;
-                    color: var(--text-on-accent) !important;
-                }
-                .kb-issue-action:hover {
-                    background-color: var(--status-success-bg) !important;
-                    color: var(--text-on-accent) !important;
-                }
-                .kb-new-issue-btn:hover {
-                    background-color: var(--info-tint) !important;
-                }
-                .kb-rate-submit:hover:not(:disabled) {
-                    background-color: var(--accent-hover) !important;
-                }
-            `}</style>
+        <div className="kb-root">
             {error && view === 'tree' && (
-                <div style={styles.errorBar}>{error}</div>
+                <div className="kb-error-bar">{error}</div>
             )}
             {view === 'tree' && renderTree()}
             {view === 'detail' && renderDetail()}
             {view === 'newIssue' && renderNewIssue()}
         </div>
     );
-};
-
-// --- Styles ---
-
-const styles: Record<string, React.CSSProperties> = {
-    container: {
-        display: 'flex',
-        flexDirection: 'column',
-        height: '100%',
-        overflow: 'hidden',
-    },
-    emptyState: {
-        padding: '20px',
-        color: 'var(--text-muted)',
-        textAlign: 'center' as const,
-        fontSize: '13px',
-    },
-    errorBar: {
-        padding: '8px 12px',
-        backgroundColor: 'var(--danger-bg-subtle)',
-        color: 'var(--severity-danger)',
-        fontSize: '12px',
-        borderRadius: '4px',
-        margin: '8px',
-    },
-
-    // Tree
-    treeContainer: {
-        flex: 1,
-        overflowY: 'auto' as const,
-        padding: '0 0 8px 0',
-    },
-
-    // Search
-    searchBox: {
-        display: 'flex',
-        alignItems: 'center',
-        margin: '8px 10px 6px',
-        backgroundColor: 'var(--bg-elevated)',
-        border: '1px solid var(--border)',
-        borderRadius: '6px',
-        padding: '0 8px',
-        gap: '6px',
-    },
-    searchIcon: {
-        fontSize: '13px',
-        opacity: 0.5,
-    },
-    searchInput: {
-        flex: 1,
-        backgroundColor: 'transparent',
-        border: 'none',
-        color: 'var(--text-secondary)',
-        fontSize: '13px',
-        padding: '7px 0',
-        outline: 'none',
-    },
-    searchClear: {
-        background: 'none',
-        border: 'none',
-        color: 'var(--text-disabled)',
-        cursor: 'pointer',
-        fontSize: '12px',
-        padding: '2px',
-    },
-    statsRow: {
-        display: 'flex',
-        alignItems: 'center',
-        gap: '6px',
-        padding: '6px 16px 10px',
-        fontSize: '11px',
-        color: 'var(--text-muted)',
-        borderBottom: '1px solid var(--border)',
-    },
-    statsDot: {
-        color: 'var(--text-disabled)',
-    },
-    searchResults: {
-        padding: '0 10px',
-    },
-    searchResultCount: {
-        fontSize: '11px',
-        color: 'var(--text-muted)',
-        padding: '4px 0',
-    },
-    scenarioServiceTag: {
-        fontSize: '10px',
-        backgroundColor: 'var(--chip-info-bg)',
-        color: 'var(--severity-info)',
-        padding: '1px 6px',
-        borderRadius: '3px',
-    },
-    scenarioModTag: {
-        fontSize: '10px',
-        backgroundColor: 'var(--bg-elevated)',
-        color: 'var(--text-muted)',
-        padding: '1px 6px',
-        borderRadius: '3px',
-    },
-    scenarioMetaLine: {
-        display: 'flex',
-        gap: '4px',
-        marginBottom: '3px',
-    },
-    treeNode: {
-        display: 'flex',
-        alignItems: 'center',
-        padding: '6px 12px',
-        cursor: 'pointer',
-        gap: '6px',
-        fontSize: '13px',
-        color: 'var(--text-secondary)',
-        userSelect: 'none' as const,
-    },
-    expandIcon: {
-        fontSize: '10px',
-        color: 'var(--text-muted)',
-        width: '12px',
-        flexShrink: 0,
-    },
-    serviceName: {
-        fontWeight: 600,
-        flex: 1,
-    },
-    moduleName: {
-        flex: 1,
-        color: 'var(--text-tertiary)',
-    },
-    countBadge: {
-        fontSize: '10px',
-        backgroundColor: 'var(--bg-input)',
-        color: 'var(--text-muted)',
-        padding: '1px 6px',
-        borderRadius: '10px',
-        minWidth: '18px',
-        textAlign: 'center' as const,
-    },
-    scenarioCard: {
-        margin: '2px 12px 2px 40px',
-        padding: '8px 10px',
-        backgroundColor: 'var(--bg-elevated)',
-        borderRadius: '4px',
-        cursor: 'pointer',
-        border: '1px solid var(--border)',
-        transition: 'border-color 0.2s',
-    },
-    scenarioHeader: {
-        display: 'flex',
-        alignItems: 'center',
-        gap: '6px',
-        marginBottom: '4px',
-    },
-    scenarioTitle: {
-        fontSize: '13px',
-        color: 'var(--text-primary)',
-        fontWeight: 500,
-    },
-    scenarioPhenomena: {
-        fontSize: '11px',
-        color: 'var(--text-tertiary)',
-        marginBottom: '4px',
-        lineHeight: 1.4,
-    },
-    keywordList: {
-        display: 'flex',
-        flexWrap: 'wrap' as const,
-        gap: '3px',
-    },
-    keyword: {
-        fontSize: '10px',
-        backgroundColor: 'var(--chip-info-bg)',
-        color: 'var(--severity-info)',
-        padding: '1px 5px',
-        borderRadius: '3px',
-    },
-    keywordMore: {
-        fontSize: '10px',
-        color: 'var(--text-disabled)',
-        padding: '1px 3px',
-    },
-
-    // Detail
-    detailContainer: {
-        flex: 1,
-        display: 'flex',
-        flexDirection: 'column' as const,
-        overflow: 'hidden',
-    },
-    detailHeader: {
-        display: 'flex',
-        alignItems: 'center',
-        gap: '8px',
-        padding: '10px 12px',
-        borderBottom: '1px solid var(--border)',
-        backgroundColor: 'var(--bg-secondary)',
-    },
-    backButton: {
-        display: 'inline-flex',
-        alignItems: 'center',
-        gap: '4px',
-        background: 'var(--bg-tertiary)',
-        border: '1px solid var(--border-strong)',
-        color: 'var(--text-secondary)',
-        cursor: 'pointer',
-        fontSize: '12px',
-        padding: '4px 10px',
-        borderRadius: '4px',
-        transition: 'background-color 0.15s, border-color 0.15s',
-    },
-    detailTitle: {
-        fontSize: '14px',
-        fontWeight: 600,
-        color: 'var(--text-primary)',
-        overflow: 'hidden',
-        textOverflow: 'ellipsis',
-        whiteSpace: 'nowrap' as const,
-        flex: 1,
-    },
-    metaRow: {
-        display: 'flex',
-        alignItems: 'center',
-        gap: '10px',
-        padding: '8px 12px 10px',
-        fontSize: '12px',
-        color: 'var(--text-tertiary)',
-        borderBottom: '1px solid var(--border)',
-        flexWrap: 'wrap' as const,
-    },
-    metaItem: {},
-    metaLabel: {
-        color: 'var(--text-muted)',
-    },
-    metaRating: {
-        display: 'flex',
-        alignItems: 'center',
-        gap: '3px',
-        fontSize: '12px',
-        color: 'var(--star-active)',
-    },
-    metaIssueCount: {
-        fontSize: '11px',
-        backgroundColor: 'var(--status-warning-bg)',
-        color: 'var(--status-warning-fg)',
-        padding: '1px 6px',
-        borderRadius: '10px',
-        fontWeight: 500,
-    },
-
-    // Sub tabs
-    subTabBar: {
-        display: 'flex',
-        borderBottom: '1px solid var(--border)',
-        flexShrink: 0,
-    },
-    subTab: {
-        flex: 1,
-        padding: '8px 0',
-        textAlign: 'center' as const,
-        fontSize: '12px',
-        color: 'var(--text-muted)',
-        background: 'none',
-        border: 'none',
-        borderBottom: '2px solid transparent',
-        cursor: 'pointer',
-        transition: 'color 0.2s, border-color 0.2s',
-    },
-    subTabActive: {
-        color: 'var(--text-primary)',
-        borderBottomColor: 'var(--accent)',
-        fontWeight: 600,
-    },
-    tabContentArea: {
-        flex: 1,
-        overflowY: 'auto' as const,
-        padding: '12px',
-        fontSize: '13px',
-        color: 'var(--text-secondary)',
-        lineHeight: 1.6,
-    },
-    tabInner: {
-        display: 'flex',
-        flexDirection: 'column' as const,
-        gap: '10px',
-    },
-
-    // Rating overview in tab
-    ratingOverview: {
-        display: 'flex',
-        alignItems: 'center',
-        gap: '6px',
-        padding: '8px 0',
-        borderBottom: '1px solid var(--border-subtle)',
-        marginBottom: '4px',
-    },
-    ratingBig: {
-        fontSize: '24px',
-        fontWeight: 700,
-        color: 'var(--star-active)',
-    },
-    ratingOutOf: {
-        fontSize: '14px',
-        color: 'var(--text-muted)',
-    },
-    ratingCount: {
-        fontSize: '12px',
-        color: 'var(--text-muted)',
-        marginLeft: '4px',
-    },
-    ratingList: {
-        display: 'flex',
-        flexDirection: 'column' as const,
-        gap: '2px',
-    },
-    ratingSummary: {
-        fontSize: '12px',
-        color: 'var(--text-tertiary)',
-        display: 'flex',
-        alignItems: 'center',
-        gap: '4px',
-    },
-    newIssueBtnFull: {
-        background: 'none',
-        border: '1px solid var(--accent)',
-        color: 'var(--accent)',
-        borderRadius: '4px',
-        padding: '6px 12px',
-        fontSize: '12px',
-        cursor: 'pointer',
-        width: '100%',
-        textAlign: 'center' as const,
-    },
-
-    // Rating
-    rateStarsRow: {
-        display: 'flex',
-        alignItems: 'center',
-        gap: '8px',
-    },
-    rateScoreLabel: {
-        color: 'var(--accent)',
-        fontSize: '13px',
-        fontWeight: 500,
-    },
-    rateRow: {
-        display: 'flex',
-        flexDirection: 'column',
-        gap: '10px',
-        marginBottom: '6px',
-    },
-    rateComment: {
-        backgroundColor: 'var(--bg-elevated)',
-        border: '1px solid var(--border)',
-        borderRadius: '4px',
-        padding: '6px 8px',
-        color: 'var(--text-secondary)',
-        fontSize: '12px',
-        outline: 'none',
-        minHeight: '28px',
-    },
-    submitBtn: {
-        backgroundColor: 'var(--accent)',
-        color: 'var(--text-on-accent)',
-        border: 'none',
-        borderRadius: '4px',
-        padding: '6px 12px',
-        fontSize: '12px',
-        cursor: 'pointer',
-    },
-    submitBtnDisabled: {
-        backgroundColor: 'var(--bg-input)',
-        color: 'var(--text-disabled)',
-        cursor: 'not-allowed',
-    },
-    submitBtnActive: {
-        backgroundColor: 'var(--accent)',
-        cursor: 'pointer',
-    },
-    ratingItem: {
-        display: 'flex',
-        alignItems: 'center',
-        gap: '6px',
-        padding: '3px 0',
-        fontSize: '12px',
-    },
-    ratingUser: {
-        color: 'var(--accent)',
-        fontWeight: 500,
-    },
-    ratingComment: {
-        color: 'var(--text-tertiary)',
-        flex: 1,
-    },
-
-    // Issues
-    newIssueBtn: {
-        background: 'none',
-        border: '1px solid var(--accent)',
-        color: 'var(--accent)',
-        borderRadius: '4px',
-        padding: '2px 10px',
-        fontSize: '12px',
-        cursor: 'pointer',
-    },
-    emptyHint: {
-        color: 'var(--text-disabled)',
-        fontSize: '12px',
-        textAlign: 'center' as const,
-        padding: '8px',
-    },
-    issueCard: {
-        backgroundColor: 'var(--bg-elevated)',
-        borderRadius: '4px',
-        padding: '8px 10px',
-        marginBottom: '6px',
-        border: '1px solid var(--border)',
-    },
-    issueHeader: {
-        display: 'flex',
-        alignItems: 'center',
-        gap: '6px',
-        marginBottom: '4px',
-    },
-    issueTitle: {
-        fontSize: '13px',
-        color: 'var(--text-primary)',
-        fontWeight: 500,
-        flex: 1,
-    },
-    issueDesc: {
-        fontSize: '12px',
-        color: 'var(--text-tertiary)',
-        marginBottom: '6px',
-        lineHeight: 1.4,
-    },
-    issueFooter: {
-        display: 'flex',
-        alignItems: 'center',
-        gap: '8px',
-        fontSize: '11px',
-    },
-    issueReporter: {
-        color: 'var(--accent)',
-    },
-    issueDate: {
-        color: 'var(--text-disabled)',
-    },
-    issueAction: {
-        background: 'none',
-        border: '1px solid var(--status-success-bg)',
-        color: 'var(--status-success-bg)',
-        borderRadius: '3px',
-        padding: '1px 8px',
-        fontSize: '11px',
-        cursor: 'pointer',
-        marginLeft: 'auto',
-    },
-
-    // Badge
-    badge: {
-        fontSize: '11px',
-        color: 'var(--text-on-accent)',
-        padding: '1px 6px',
-        borderRadius: '3px',
-        fontWeight: 500,
-        whiteSpace: 'nowrap' as const,
-    },
-
-    // Form
-    formGroup: {
-        padding: '0 12px',
-        marginBottom: '10px',
-    },
-    formLabel: {
-        display: 'block',
-        fontSize: '12px',
-        color: 'var(--text-tertiary)',
-        marginBottom: '4px',
-    },
-    formSelect: {
-        width: '100%',
-        backgroundColor: 'var(--bg-elevated)',
-        border: '1px solid var(--border)',
-        borderRadius: '4px',
-        padding: '6px 8px',
-        color: 'var(--text-secondary)',
-        fontSize: '13px',
-        outline: 'none',
-    },
-    formInput: {
-        width: '100%',
-        backgroundColor: 'var(--bg-elevated)',
-        border: '1px solid var(--border)',
-        borderRadius: '4px',
-        padding: '6px 8px',
-        color: 'var(--text-secondary)',
-        fontSize: '13px',
-        outline: 'none',
-        boxSizing: 'border-box' as const,
-    },
-    formTextarea: {
-        width: '100%',
-        backgroundColor: 'var(--bg-elevated)',
-        border: '1px solid var(--border)',
-        borderRadius: '4px',
-        padding: '6px 8px',
-        color: 'var(--text-secondary)',
-        fontSize: '13px',
-        outline: 'none',
-        resize: 'vertical' as const,
-        boxSizing: 'border-box' as const,
-    },
-    formError: {
-        color: 'var(--severity-danger)',
-        fontSize: '12px',
-        padding: '4px 12px',
-    },
-    formActions: {
-        display: 'flex',
-        justifyContent: 'flex-end' as const,
-        gap: '8px',
-        padding: '10px 12px',
-    },
-    cancelBtn: {
-        background: 'none',
-        border: '1px solid var(--border-strong)',
-        color: 'var(--text-tertiary)',
-        borderRadius: '4px',
-        padding: '6px 16px',
-        fontSize: '13px',
-        cursor: 'pointer',
-    },
 };
 
 export default KnowledgeBrowser;
