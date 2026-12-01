@@ -5,11 +5,13 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func testBundle(t *testing.T, root, tag string, extra map[string]string) string {
@@ -150,5 +152,121 @@ func TestCancellationDoesNotPublishComponent(t *testing.T) {
 	}
 	if _, ok := ready.Load(managedDir(root, digest)); ok {
 		t.Fatal("cancelled install ready")
+	}
+}
+
+func TestRenameRetriesOnTransientAccessDeniedAndCleansStalePrepareDirs(t *testing.T) {
+	root := t.TempDir()
+	digest := testBundle(t, root, "retry", nil)
+
+	// 预置一个历史残留的 .prepare-* 目录，验证安装前会被清理。
+	managed := filepath.Join(root, "jdbc-runtime", "managed")
+	stale := filepath.Join(managed, ".prepare-stale-999")
+	if err := os.MkdirAll(stale, 0755); err != nil {
+		t.Fatal(err)
+	}
+
+	origRename := renameDir
+	origSleep := renameRetrySleep
+	t.Cleanup(func() {
+		renameDir = origRename
+		renameRetrySleep = origSleep
+	})
+
+	attempts := 0
+	renameDir = func(oldpath, newpath string) error {
+		attempts++
+		if attempts <= 3 {
+			return &os.LinkError{Op: "rename", Old: oldpath, New: newpath, Err: os.ErrPermission}
+		}
+		return os.Rename(oldpath, newpath)
+	}
+	slept := 0
+	renameRetrySleep = func(ctx context.Context, _ time.Duration) error {
+		slept++
+		return ctx.Err()
+	}
+
+	probe := func(context.Context, string) error { return nil }
+	if err := ensure(context.Background(), root, digest, nil, probe); err != nil {
+		t.Fatalf("expected transient rename failure to recover via retry, got: %v", err)
+	}
+	if attempts != 4 || slept != 3 {
+		t.Fatalf("expected 4 rename attempts and 3 sleeps, got attempts=%d slept=%d", attempts, slept)
+	}
+	if _, err := os.Stat(stale); !os.IsNotExist(err) {
+		t.Fatalf("expected stale .prepare-* dir to be swept, err=%v", err)
+	}
+	if b, err := os.ReadFile(filepath.Join(managedDir(root, digest), receipt)); err != nil || string(b) != digest {
+		t.Fatalf("expected committed receipt, got %q err=%v", string(b), err)
+	}
+}
+
+func TestRenameRetryStopsOnNonTransientErrorAndReportsLockHintWhenExhausted(t *testing.T) {
+	root := t.TempDir()
+	digest := testBundle(t, root, "exhaust", nil)
+
+	origRename := renameDir
+	origSleep := renameRetrySleep
+	t.Cleanup(func() {
+		renameDir = origRename
+		renameRetrySleep = origSleep
+	})
+	renameRetrySleep = func(ctx context.Context, _ time.Duration) error { return ctx.Err() }
+
+	// 1. 非瞬时错误（如 ErrNotExist）不重试，直接失败
+	attempts := 0
+	renameDir = func(oldpath, newpath string) error {
+		attempts++
+		return &os.LinkError{Op: "rename", Old: oldpath, New: newpath, Err: os.ErrNotExist}
+	}
+	probe := func(context.Context, string) error { return nil }
+	err := ensure(context.Background(), root, digest, nil, probe)
+	if err == nil || !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("expected ErrNotExist, got %v", err)
+	}
+	if attempts != 1 {
+		t.Fatalf("non-transient error must not retry, got %d attempts", attempts)
+	}
+
+	// 2. 持续 Access is denied 耗尽重试后返回带安全软件/占用提示的错误
+	attempts = 0
+	renameDir = func(oldpath, newpath string) error {
+		attempts++
+		return &os.LinkError{Op: "rename", Old: oldpath, New: newpath, Err: os.ErrPermission}
+	}
+	err = ensure(context.Background(), root, digest, nil, probe)
+	if err == nil || !strings.Contains(err.Error(), "安全软件或系统索引临时占用") {
+		t.Fatalf("expected lock hint error, got %v", err)
+	}
+	if attempts != len(renameRetryDelays)+1 {
+		t.Fatalf("expected %d attempts, got %d", len(renameRetryDelays)+1, attempts)
+	}
+}
+
+func TestRenameRetryRespectsContextCancellation(t *testing.T) {
+	root := t.TempDir()
+	digest := testBundle(t, root, "cancel-retry", nil)
+
+	origRename := renameDir
+	origSleep := renameRetrySleep
+	t.Cleanup(func() {
+		renameDir = origRename
+		renameRetrySleep = origSleep
+	})
+
+	ctx, cancel := context.WithCancel(context.Background())
+	renameDir = func(oldpath, newpath string) error {
+		return &os.LinkError{Op: "rename", Old: oldpath, New: newpath, Err: os.ErrPermission}
+	}
+	renameRetrySleep = func(ctx context.Context, _ time.Duration) error {
+		cancel()
+		return ctx.Err()
+	}
+
+	probe := func(context.Context, string) error { return nil }
+	err := ensure(ctx, root, digest, nil, probe)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("expected context.Canceled, got %v", err)
 	}
 }

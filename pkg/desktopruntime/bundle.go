@@ -29,6 +29,62 @@ const maxExpanded = 1024 * 1024 * 1024
 var ExpectedSHA256 string
 var ready sync.Map
 
+// Windows 下解压并刚执行完 java.exe 后，安全软件（Defender/EDR）、系统索引或内核句柄释放
+// 可能短暂占用 .prepare-* 目录导致 os.Rename 返回 Access is denied / Sharing violation。
+// 通过有界退避重试吸收瞬时锁冲突；测试中可替换 renameDir / renameRetrySleep。
+var (
+	renameDir         = os.Rename
+	renameRetryDelays = []time.Duration{
+		50 * time.Millisecond,
+		100 * time.Millisecond,
+		200 * time.Millisecond,
+		400 * time.Millisecond,
+		800 * time.Millisecond,
+		time.Second,
+		time.Second,
+		time.Second,
+		time.Second,
+	}
+	renameRetrySleep = func(ctx context.Context, d time.Duration) error {
+		timer := time.NewTimer(d)
+		defer timer.Stop()
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-timer.C:
+			return nil
+		}
+	}
+)
+
+func renameWithRetry(ctx context.Context, oldpath, newpath string) error {
+	var err error
+	for attempt := 0; ; attempt++ {
+		err = renameDir(oldpath, newpath)
+		if err == nil {
+			return nil
+		}
+		if !isTransientRenameError(err) || attempt >= len(renameRetryDelays) {
+			return err
+		}
+		if sleepErr := renameRetrySleep(ctx, renameRetryDelays[attempt]); sleepErr != nil {
+			return sleepErr
+		}
+	}
+}
+
+func sweepStalePrepareDirs(parent string) {
+	entries, err := os.ReadDir(parent)
+	if err != nil {
+		return
+	}
+	for _, entry := range entries {
+		if entry.IsDir() && strings.HasPrefix(entry.Name(), ".prepare-") {
+			_ = os.RemoveAll(filepath.Join(parent, entry.Name()))
+		}
+	}
+}
+
 func managedDir(appDir, digest string) string {
 	return filepath.Join(appDir, "jdbc-runtime", "managed", digest)
 }
@@ -107,6 +163,7 @@ func ensure(ctx context.Context, appDir, digest string, progress func(string), p
 	if err = os.MkdirAll(parent, 0755); err != nil {
 		return fmt.Errorf("创建数据库组件目录失败: %w", err)
 	}
+	sweepStalePrepareDirs(parent)
 	stage, err := os.MkdirTemp(parent, ".prepare-")
 	if err != nil {
 		return err
@@ -132,13 +189,16 @@ func ensure(ctx context.Context, appDir, digest string, progress func(string), p
 	// Java process. A fresh process will select the committed replacement.
 	if _, err = os.Lstat(target); err == nil {
 		quarantine := target + ".damaged-" + fmt.Sprint(time.Now().UnixNano())
-		if err = os.Rename(target, quarantine); err != nil {
+		if err = renameWithRetry(ctx, target, quarantine); err != nil {
 			return fmt.Errorf("隔离损坏组件失败: %w", err)
 		}
 	} else if !os.IsNotExist(err) {
 		return err
 	}
-	if err = os.Rename(stage, target); err != nil {
+	if err = renameWithRetry(ctx, stage, target); err != nil {
+		if isTransientRenameError(err) {
+			return fmt.Errorf("启用数据库组件失败（目录可能被安全软件或系统索引临时占用，请稍后重试）: %w", err)
+		}
 		return fmt.Errorf("启用数据库组件失败: %w", err)
 	}
 	ready.Store(target, true)
