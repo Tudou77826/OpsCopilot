@@ -96,6 +96,7 @@ test('真实仓库的 FlexLayout 映射完整且入口不再引入第三方暗�
   assert.doesNotMatch(result.stderr, /声明在亮色块/)
   assert.doesNotMatch(result.stderr, /固定明暗的第三方语法高亮表/)
   assert.doesNotMatch(result.stderr, /accent 背景误配了 text-primary/)
+  assert.doesNotMatch(result.stderr, /原生 select 固定 height 且上下 padding 为 0/)
 })
 
 test('检查 5 与检查 6：拦截固定第三方高亮表与 accent+textPrimary 错配', () => {
@@ -103,4 +104,12 @@ test('检查 5 与检查 6：拦截固定第三方高亮表与 accent+textPrimar
   assert.equal(result.code, 1)
   assert.match(result.stderr, /固定明暗的第三方语法高亮表/)
   assert.match(result.stderr, /accent 背景误配了 text-primary/)
+})
+
+test('检查 7：拦截固定高度且零上下 padding 的原生 select，放行 appearance: none 或对称 padding', () => {
+  const result = run(['tools/checks/__fixtures__/select-alignment', '--token-file=none'])
+  assert.equal(result.code, 1)
+  assert.match(result.stderr, /bad\.css/)
+  assert.match(result.stderr, /原生 select 固定 height 且上下 padding 为 0/)
+  assert.doesNotMatch(result.stderr, /good\.css/)
 })

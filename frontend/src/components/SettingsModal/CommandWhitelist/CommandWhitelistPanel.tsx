@@ -1,7 +1,8 @@
-import React, { useState, useEffect, useRef, useCallback } from 'react';
-import { colors, radius, font, btnPrimary } from '../settingsStyles';
+import React, { useState, useEffect, useRef, useMemo } from 'react';
+import { colors, radius, font, btnPrimary, modalOverlay } from '../settingsStyles';
 import Switch from '../Switch';
 import { WhitelistConfig, Policy, Command } from './types';
+import './commandWhitelistEditor.css';
 
 interface CommandWhitelistPanelProps {
   onSave?: () => void;
@@ -363,9 +364,16 @@ const PolicyEditor: React.FC<{
   onSave: (policy: Policy) => void;
   onCancel: () => void;
 }> = ({ policy, onSave, onCancel }) => {
-  const [editing, setEditing] = useState<Policy>({ ...policy });
+  const [editing, setEditing] = useState<Policy>({
+    ...policy,
+    ip_ranges: [...policy.ip_ranges],
+    commands: policy.commands.map(c => ({ ...c })),
+  });
   const [newIPRange, setNewIPRange] = useState('');
   const [showCidrHelp, setShowCidrHelp] = useState(false);
+  const [ruleSearch, setRuleSearch] = useState('');
+  const [ruleCategoryFilter, setRuleCategoryFilter] = useState<'all' | 'read_only' | 'write'>('all');
+  const [patternError, setPatternError] = useState('');
   const [newCommand, setNewCommand] = useState<Partial<Command>>({
     pattern: '',
     category: 'read_only',
@@ -373,11 +381,31 @@ const PolicyEditor: React.FC<{
     enabled: true,
   });
 
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onCancel();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [onCancel]);
+
   const handleAddIPRange = () => {
-    if (!newIPRange.trim()) return;
+    const parts = newIPRange
+      .split(/[\s,;，；]+/)
+      .map(s => s.trim())
+      .filter(Boolean);
+    if (parts.length === 0) return;
+    const existing = new Set(editing.ip_ranges);
+    const next = [...editing.ip_ranges];
+    for (const part of parts) {
+      if (!existing.has(part)) {
+        existing.add(part);
+        next.push(part);
+      }
+    }
     setEditing({
       ...editing,
-      ip_ranges: [...editing.ip_ranges, newIPRange.trim()],
+      ip_ranges: next,
     });
     setNewIPRange('');
   };
@@ -390,14 +418,30 @@ const PolicyEditor: React.FC<{
   };
 
   const handleAddCommand = () => {
-    if (!newCommand.pattern?.trim()) return;
+    const trimmed = newCommand.pattern?.trim() || '';
+    if (!trimmed) return;
+    try {
+      new RegExp(trimmed);
+    } catch (e: any) {
+      setPatternError(`正则表达式无效: ${e?.message || '语法错误'}`);
+      return;
+    }
+    setPatternError('');
     setEditing({
       ...editing,
-      commands: [...editing.commands, newCommand as Command],
+      commands: [
+        {
+          pattern: trimmed,
+          category: (newCommand.category || 'read_only') as 'read_only' | 'write',
+          description: newCommand.description?.trim() || '',
+          enabled: true,
+        },
+        ...editing.commands,
+      ],
     });
     setNewCommand({
       pattern: '',
-      category: 'read_only',
+      category: newCommand.category || 'read_only',
       description: '',
       enabled: true,
     });
@@ -410,172 +454,279 @@ const PolicyEditor: React.FC<{
     });
   };
 
+  const handleToggleCommandCategory = (index: number) => {
+    setEditing({
+      ...editing,
+      commands: editing.commands.map((cmd, i) =>
+        i === index
+          ? { ...cmd, category: cmd.category === 'read_only' ? 'write' : 'read_only' }
+          : cmd,
+      ),
+    });
+  };
+
+  const ruleCounts = useMemo(() => {
+    let readOnly = 0;
+    let write = 0;
+    for (const cmd of editing.commands) {
+      if (cmd.category === 'read_only') readOnly++;
+      else write++;
+    }
+    return { total: editing.commands.length, readOnly, write };
+  }, [editing.commands]);
+
+  const filteredCommands = useMemo(() => {
+    const q = ruleSearch.trim().toLowerCase();
+    return editing.commands
+      .map((cmd, index) => ({ cmd, index }))
+      .filter(({ cmd }) => {
+        if (ruleCategoryFilter !== 'all' && cmd.category !== ruleCategoryFilter) return false;
+        if (!q) return true;
+        return (
+          cmd.pattern.toLowerCase().includes(q) ||
+          (cmd.description || '').toLowerCase().includes(q)
+        );
+      });
+  }, [editing.commands, ruleCategoryFilter, ruleSearch]);
+
   return (
-    <div style={editorStyles.overlay}>
-      <div style={editorStyles.modal}>
-        <div style={editorStyles.header}>
-          <h3 style={editorStyles.title}>编辑策略</h3>
-          <button onClick={onCancel} style={editorStyles.closeBtn}>×</button>
+    <div style={modalOverlay}>
+      <div className="cw-editor-modal" role="dialog" aria-modal="true" aria-label="编辑策略">
+        <div className="cw-editor-header">
+          <div className="cw-editor-header-left">
+            <h3 className="cw-editor-title">编辑策略</h3>
+            <span className="cw-editor-subtitle">
+              {editing.ip_ranges.length} 个 IP 段 · {ruleCounts.total} 条命令规则
+            </span>
+          </div>
+          <button type="button" onClick={onCancel} className="cw-editor-close" aria-label="关闭">×</button>
         </div>
 
-        <div style={editorStyles.body}>
-          {/* 基本信息 */}
-          <div style={editorStyles.field}>
-            <label style={editorStyles.label}>策略名称</label>
-            <input
-              type="text"
-              value={editing.name}
-              onChange={(e) => setEditing({ ...editing, name: e.target.value })}
-              style={editorStyles.input}
-            />
+        {/* 顶部基本信息 + IP 段（固定区，不套双层滚动条） */}
+        <div className="cw-editor-top">
+          <div className="cw-meta-grid">
+            <div className="cw-field">
+              <label className="cw-label" htmlFor="cw-policy-name">策略名称</label>
+              <input
+                id="cw-policy-name"
+                type="text"
+                value={editing.name}
+                onChange={(e) => setEditing({ ...editing, name: e.target.value })}
+                className="cw-input"
+              />
+            </div>
+
+            <div className="cw-field">
+              <label className="cw-label" htmlFor="cw-policy-desc">描述</label>
+              <input
+                id="cw-policy-desc"
+                type="text"
+                value={editing.description}
+                onChange={(e) => setEditing({ ...editing, description: e.target.value })}
+                className="cw-input"
+                placeholder="可选的策略描述"
+              />
+            </div>
           </div>
 
-          <div style={editorStyles.field}>
-            <label style={editorStyles.label}>描述</label>
-            <input
-              type="text"
-              value={editing.description}
-              onChange={(e) => setEditing({ ...editing, description: e.target.value })}
-              style={editorStyles.input}
-              placeholder="可选的策略描述"
-            />
-          </div>
-
-          {/* IP 段配置 */}
-          <div style={editorStyles.field}>
-            <label style={editorStyles.label}>IP 段</label>
-            <div style={editorStyles.hintRow}>
-              <span>支持 CIDR 格式（如 192.168.1.0/24）或 * 表示所有</span>
-              <span
-                style={editorStyles.helpIcon}
-                onClick={() => setShowCidrHelp(!showCidrHelp)}
-                title="点击查看 CIDR 说明"
-              >
-                ?
+          <div className="cw-field">
+            <div className="cw-field-header">
+              <span className="cw-label-wrap">
+                <label className="cw-label" htmlFor="cw-ip-input">
+                  IP 段{editing.ip_ranges.length > 0 ? ` (${editing.ip_ranges.length})` : ''}
+                </label>
+                <span className="cw-hint">支持 CIDR（如 192.168.1.0/24）、* 或逗号分隔批量添加</span>
+                <button
+                  type="button"
+                  className="cw-help-btn"
+                  onClick={() => setShowCidrHelp(!showCidrHelp)}
+                  title="查看 CIDR 说明"
+                  aria-label="查看 CIDR 说明"
+                >
+                  ?
+                </button>
               </span>
             </div>
+
             {showCidrHelp && (
-              <div style={editorStyles.helpBox}>
-                <div style={editorStyles.helpTitle}>CIDR 格式说明</div>
-                <div style={editorStyles.helpContent}>
-                  <p><code>192.168.1.0/24</code> 表示一个 IP 地址范围：</p>
-                  <ul>
-                    <li><strong>192.168.1.0</strong> - 网络地址</li>
-                    <li><strong>/24</strong> - 前 24 位是网络部分（相当于子网掩码 255.255.255.0）</li>
-                    <li><strong>IP 范围</strong> - 192.168.1.1 ~ 192.168.1.254（共 254 个地址）</li>
-                  </ul>
-                  <div style={editorStyles.helpExample}>
-                    <strong>常见示例：</strong><br/>
-                    <code>*.*.*.0/24</code> - 匹配同网段 254 个地址<br/>
-                    <code>10.0.0.0/8</code> - 匹配 10.x.x.x（约 1600 万地址）<br/>
-                    <code>* </code> - 匹配所有 IP
-                  </div>
-                </div>
+              <div className="cw-help-box">
+                <div><code>192.168.1.0/24</code> 匹配同网段 254 个地址 · <code>10.0.0.0/8</code> 匹配 10.x.x.x · <code>*</code> 匹配所有 IP</div>
               </div>
             )}
-            <div style={editorStyles.inputRow}>
+
+            <div className="cw-ip-row">
               <input
+                id="cw-ip-input"
                 type="text"
                 value={newIPRange}
                 onChange={(e) => setNewIPRange(e.target.value)}
                 onKeyDown={(e) => e.key === 'Enter' && handleAddIPRange()}
-                placeholder="例如: 192.168.1.0/24"
-                style={editorStyles.input}
+                placeholder="例如: 192.168.1.0/24，多个可用逗号或空格分隔"
+                className="cw-input cw-input-mono cw-ip-input"
               />
-              <button onClick={handleAddIPRange} style={editorStyles.addBtn}>添加</button>
+              <button
+                type="button"
+                onClick={handleAddIPRange}
+                disabled={!newIPRange.trim()}
+                className="cw-btn-primary"
+              >
+                添加
+              </button>
             </div>
-            <div style={editorStyles.tagList}>
-              {editing.ip_ranges.map((ip, idx) => (
-                <span key={idx} style={editorStyles.tag}>
-                  {ip}
-                  <button
-                    onClick={() => handleRemoveIPRange(idx)}
-                    style={editorStyles.tagRemove}
-                  >
-                    ×
-                  </button>
-                </span>
-              ))}
+
+            {editing.ip_ranges.length > 0 && (
+              <div className="cw-ip-tags-box" aria-label="已配置的 IP 段列表">
+                {editing.ip_ranges.map((ip, idx) => (
+                  <span key={`${ip}-${idx}`} className="cw-ip-tag">
+                    <span>{ip}</span>
+                    <button
+                      type="button"
+                      onClick={() => handleRemoveIPRange(idx)}
+                      className="cw-ip-tag-remove"
+                      aria-label={`移除 IP 段 ${ip}`}
+                    >
+                      ×
+                    </button>
+                  </span>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* 命令规则主工作区（单层滚动，自带筛选与内联添加） */}
+        <div className="cw-rules-section">
+          <div className="cw-rules-toolbar">
+            <div className="cw-rules-title-group">
+              <span className="cw-label">命令规则</span>
+              <span className="cw-rules-stats">
+                只读 {ruleCounts.readOnly} · 写入 {ruleCounts.write}
+              </span>
+            </div>
+
+            <div className="cw-rules-controls">
+              <div className="cw-filter-group" role="group" aria-label="按权限类型筛选规则">
+                <button
+                  type="button"
+                  className={`cw-filter-btn ${ruleCategoryFilter === 'all' ? 'is-active' : ''}`}
+                  onClick={() => setRuleCategoryFilter('all')}
+                >
+                  全部 {ruleCounts.total}
+                </button>
+                <button
+                  type="button"
+                  className={`cw-filter-btn ${ruleCategoryFilter === 'read_only' ? 'is-active' : ''}`}
+                  onClick={() => setRuleCategoryFilter('read_only')}
+                >
+                  只读 {ruleCounts.readOnly}
+                </button>
+                <button
+                  type="button"
+                  className={`cw-filter-btn ${ruleCategoryFilter === 'write' ? 'is-active' : ''}`}
+                  onClick={() => setRuleCategoryFilter('write')}
+                >
+                  写入 {ruleCounts.write}
+                </button>
+              </div>
+              <input
+                type="text"
+                value={ruleSearch}
+                onChange={(e) => setRuleSearch(e.target.value)}
+                placeholder="筛选命令规则..."
+                className="cw-input cw-search-input"
+              />
             </div>
           </div>
 
-          {/* 命令规则 */}
-          <div style={editorStyles.field}>
-            <label style={editorStyles.label}>命令规则</label>
-            <div style={editorStyles.commandList}>
-              {editing.commands.map((cmd, idx) => (
-                <div key={idx} style={editorStyles.commandItem}>
-                  <div style={editorStyles.commandInfo}>
-                    <code style={editorStyles.commandPattern}>{cmd.pattern}</code>
-                    <span style={{
-                      ...editorStyles.categoryBadge,
-                      backgroundColor: cmd.category === 'read_only' ? 'var(--success-bg-subtle)' : 'var(--warning-bg-subtle)',
-                      color: cmd.category === 'read_only' ? 'var(--severity-success)' : 'var(--severity-warning)',
-                    }}>
-                      {cmd.category === 'read_only' ? '只读' : '写入'}
-                    </span>
-                  </div>
-                  <button
-                    onClick={() => handleRemoveCommand(idx)}
-                    style={editorStyles.removeBtn}
-                  >
-                    删除
-                  </button>
-                </div>
-              ))}
-              {editing.commands.length === 0 && (
-                <div style={editorStyles.emptyText}>暂无命令规则</div>
-              )}
+          {/* 内联添加命令条 */}
+          <div className="cw-add-bar">
+            <input
+              type="text"
+              value={newCommand.pattern || ''}
+              onChange={(e) => {
+                setNewCommand({ ...newCommand, pattern: e.target.value });
+                if (patternError) setPatternError('');
+              }}
+              onKeyDown={(e) => e.key === 'Enter' && handleAddCommand()}
+              placeholder="正则表达式，如: ^ls(\s|$)"
+              className="cw-input cw-input-mono cw-add-pattern"
+            />
+            <div className="cw-category-segment" role="group" aria-label="新命令权限类型">
+              <button
+                type="button"
+                className={`cw-category-segment-btn is-readonly ${(newCommand.category || 'read_only') === 'read_only' ? 'is-active' : ''}`}
+                aria-pressed={(newCommand.category || 'read_only') === 'read_only'}
+                onClick={() => setNewCommand({ ...newCommand, category: 'read_only' })}
+              >
+                只读
+              </button>
+              <button
+                type="button"
+                className={`cw-category-segment-btn is-write ${newCommand.category === 'write' ? 'is-active' : ''}`}
+                aria-pressed={newCommand.category === 'write'}
+                onClick={() => setNewCommand({ ...newCommand, category: 'write' })}
+              >
+                写入
+              </button>
             </div>
+            <input
+              type="text"
+              value={newCommand.description || ''}
+              onChange={(e) => setNewCommand({ ...newCommand, description: e.target.value })}
+              onKeyDown={(e) => e.key === 'Enter' && handleAddCommand()}
+              placeholder="描述（可选）"
+              className="cw-input cw-add-desc"
+            />
+            <button
+              type="button"
+              onClick={handleAddCommand}
+              disabled={!newCommand.pattern?.trim()}
+              className="cw-btn-primary"
+            >
+              添加命令
+            </button>
+          </div>
+          {patternError && <div className="cw-error-text">{patternError}</div>}
 
-            {/* 添加新命令 */}
-            <div style={editorStyles.addCommandSection}>
-              <div style={editorStyles.inputRow}>
-                <input
-                  type="text"
-                  value={newCommand.pattern || ''}
-                  onChange={(e) => setNewCommand({ ...newCommand, pattern: e.target.value })}
-                  placeholder="正则表达式，如: ^ls(\\s|$)"
-                  style={{ ...editorStyles.input, fontFamily: 'var(--font-mono)' }}
-                />
-                <select
-                  value={newCommand.category || 'read_only'}
-                  onChange={(e) => setNewCommand({ ...newCommand, category: e.target.value as 'read_only' | 'write' })}
-                  style={editorStyles.select}
-                >
-                  <option value="read_only">只读</option>
-                  <option value="write">写入</option>
-                </select>
-              </div>
-              <div style={editorStyles.inputRow}>
-                <input
-                  type="text"
-                  value={newCommand.description || ''}
-                  onChange={(e) => setNewCommand({ ...newCommand, description: e.target.value })}
-                  placeholder="命令描述（可选）"
-                  style={editorStyles.input}
-                />
+          {/* 宽敞的命令规则列表 */}
+          <div className="cw-command-list">
+            {filteredCommands.map(({ cmd, index }) => (
+              <div key={`${cmd.pattern}-${index}`} className="cw-command-row">
+                <code className="cw-command-pattern" title={cmd.pattern}>{cmd.pattern}</code>
                 <button
-                  onClick={handleAddCommand}
-                  disabled={!newCommand.pattern?.trim()}
-                  style={{
-                    ...editorStyles.addBtn,
-                    ...(!newCommand.pattern?.trim() ? editorStyles.addBtnDisabled : {}),
-                  }}
+                  type="button"
+                  onClick={() => handleToggleCommandCategory(index)}
+                  className={`cw-category-toggle ${cmd.category === 'read_only' ? 'is-readonly' : 'is-write'}`}
+                  title="点击切换只读 / 写入"
                 >
-                  添加命令
+                  {cmd.category === 'read_only' ? '只读' : '写入'}
+                </button>
+                {cmd.description && (
+                  <span className="cw-command-desc" title={cmd.description}>{cmd.description}</span>
+                )}
+                <button
+                  type="button"
+                  onClick={() => handleRemoveCommand(index)}
+                  className="cw-remove-btn"
+                >
+                  删除
                 </button>
               </div>
-            </div>
+            ))}
+            {filteredCommands.length === 0 && (
+              <div className="cw-empty-list">
+                {editing.commands.length === 0 ? '暂无命令规则，可在上方直接添加' : '没有匹配的命令规则'}
+              </div>
+            )}
           </div>
         </div>
 
         {/* 操作按钮 */}
-        <div style={editorStyles.footer}>
-          <button onClick={onCancel} style={editorStyles.cancelBtn}>
+        <div className="cw-editor-footer">
+          <button type="button" onClick={onCancel} className="cw-btn-secondary">
             取消
           </button>
-          <button onClick={() => onSave(editing)} style={editorStyles.saveBtn}>
+          <button type="button" onClick={() => onSave(editing)} className="cw-btn-primary">
             保存
           </button>
         </div>
@@ -851,274 +1002,6 @@ const styles: Record<string, React.CSSProperties> = {
   saveStatusError: {
     backgroundColor: 'var(--danger-bg-subtle)',
     color: colors.danger,
-  },
-};
-
-// 编辑器模态框样式
-const editorStyles: Record<string, React.CSSProperties> = {
-  overlay: {
-    position: 'fixed',
-    top: 0,
-    left: 0,
-    right: 0,
-    bottom: 0,
-    backgroundColor: colors.overlay,
-    display: 'flex',
-    alignItems: 'center',
-    justifyContent: 'center',
-    zIndex: 2100,
-  },
-  modal: {
-    backgroundColor: colors.bgSecondary,
-    borderRadius: radius.lg,
-    width: '560px',
-    maxHeight: '80vh',
-    display: 'flex',
-    flexDirection: 'column',
-    boxShadow: '0 4px 12px var(--shadow)',
-  },
-  header: {
-    padding: '16px 20px',
-    borderBottom: `1px solid ${colors.borderPrimary}`,
-    display: 'flex',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    backgroundColor: colors.bgPrimary,
-  },
-  title: {
-    margin: 0,
-    fontSize: '15px',
-    color: colors.textPrimary,
-    fontWeight: 600,
-  },
-  closeBtn: {
-    background: 'none',
-    border: 'none',
-    color: colors.textSecondary,
-    fontSize: '20px',
-    cursor: 'pointer',
-    padding: '0',
-    width: '28px',
-    height: '28px',
-    display: 'flex',
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderRadius: radius.sm,
-  },
-  body: {
-    flex: 1,
-    overflowY: 'auto',
-    padding: '20px',
-    display: 'flex',
-    flexDirection: 'column',
-    gap: '16px',
-  },
-  field: {
-    display: 'flex',
-    flexDirection: 'column',
-    gap: '6px',
-  },
-  label: {
-    color: colors.textSecondary,
-    fontSize: font.base,
-    fontWeight: 500,
-  },
-  hint: {
-    color: colors.textTertiary,
-    fontSize: font.xs,
-  },
-  hintRow: {
-    display: 'flex',
-    alignItems: 'center',
-    gap: '6px',
-    color: colors.textTertiary,
-    fontSize: font.xs,
-  },
-  helpIcon: {
-    display: 'inline-flex',
-    alignItems: 'center',
-    justifyContent: 'center',
-    width: '14px',
-    height: '14px',
-    borderRadius: '50%',
-    backgroundColor: colors.borderPrimary,
-    color: colors.textTertiary,
-    fontSize: '10px',
-    fontWeight: 'bold',
-    cursor: 'pointer',
-    userSelect: 'none',
-  },
-  helpBox: {
-    marginTop: '8px',
-    padding: '12px',
-    backgroundColor: colors.bgPrimary,
-    border: `1px solid ${colors.borderPrimary}`,
-    borderRadius: radius.md,
-    fontSize: font.sm,
-  },
-  helpTitle: {
-    color: colors.textPrimary,
-    fontWeight: 600,
-    marginBottom: '8px',
-  },
-  helpContent: {
-    color: colors.textSecondary,
-    lineHeight: 1.6,
-  },
-  helpExample: {
-    marginTop: '8px',
-    padding: '8px',
-    backgroundColor: colors.bgSecondary,
-    borderRadius: radius.sm,
-    fontFamily: 'var(--font-mono)',
-    fontSize: font.xs,
-  },
-  input: {
-    padding: '8px 12px',
-    borderRadius: radius.sm,
-    border: `1px solid ${colors.borderPrimary}`,
-    backgroundColor: colors.bgPrimary,
-    color: colors.textPrimary,
-    outline: 'none',
-    fontSize: font.base,
-  },
-  select: {
-    padding: '8px 12px',
-    borderRadius: radius.sm,
-    border: `1px solid ${colors.borderPrimary}`,
-    backgroundColor: colors.bgPrimary,
-    color: colors.textPrimary,
-    outline: 'none',
-    fontSize: font.base,
-    cursor: 'pointer',
-    width: '100px',
-  },
-  inputRow: {
-    display: 'flex',
-    gap: '8px',
-  },
-  addBtn: {
-    padding: '8px 16px',
-    borderRadius: radius.sm,
-    border: 'none',
-    backgroundColor: colors.accent,
-    color: 'var(--text-on-accent)',
-    cursor: 'pointer',
-    fontSize: font.base,
-    whiteSpace: 'nowrap',
-  },
-  addBtnDisabled: {
-    backgroundColor: 'var(--border-strong)',
-    cursor: 'not-allowed',
-  },
-  tagList: {
-    display: 'flex',
-    flexWrap: 'wrap',
-    gap: '8px',
-    marginTop: '8px',
-  },
-  tag: {
-    padding: '4px 8px',
-    backgroundColor: 'var(--info-bg-subtle)',
-    borderRadius: radius.sm,
-    color: 'var(--accent)',
-    fontSize: font.sm,
-    display: 'flex',
-    alignItems: 'center',
-    gap: '4px',
-  },
-  tagRemove: {
-    background: 'none',
-    border: 'none',
-    color: colors.textTertiary,
-    cursor: 'pointer',
-    fontSize: font.lg,
-    padding: '0',
-    lineHeight: 1,
-  },
-  commandList: {
-    border: `1px solid ${colors.borderPrimary}`,
-    borderRadius: radius.sm,
-    marginBottom: '12px',
-    maxHeight: '180px',
-    overflowY: 'auto',
-  },
-  commandItem: {
-    padding: '8px 12px',
-    borderBottom: `1px solid ${colors.bgTertiary}`,
-    display: 'flex',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    backgroundColor: colors.bgPrimary,
-  },
-  commandInfo: {
-    display: 'flex',
-    alignItems: 'center',
-    gap: '8px',
-    flex: 1,
-    minWidth: 0,
-  },
-  commandPattern: {
-    color: 'var(--accent)',
-    fontSize: font.xs,
-    fontFamily: 'var(--font-mono)',
-  },
-  categoryBadge: {
-    padding: '2px 6px',
-    borderRadius: '3px',
-    fontSize: '10px',
-    fontWeight: 500,
-    flexShrink: 0,
-  },
-  removeBtn: {
-    padding: '2px 8px',
-    borderRadius: radius.sm,
-    border: '1px solid var(--danger-border)',
-    backgroundColor: 'transparent',
-    color: colors.danger,
-    cursor: 'pointer',
-    fontSize: font.xs,
-  },
-  emptyText: {
-    padding: '16px',
-    color: colors.textMuted,
-    fontSize: font.sm,
-    textAlign: 'center',
-  },
-  addCommandSection: {
-    backgroundColor: colors.bgTertiary,
-    padding: '12px',
-    borderRadius: radius.sm,
-    display: 'flex',
-    flexDirection: 'column',
-    gap: '8px',
-  },
-  footer: {
-    padding: '16px 20px',
-    borderTop: `1px solid ${colors.borderPrimary}`,
-    display: 'flex',
-    justifyContent: 'flex-end',
-    gap: '12px',
-    backgroundColor: colors.bgPrimary,
-  },
-  cancelBtn: {
-    padding: '8px 20px',
-    borderRadius: radius.sm,
-    border: `1px solid ${colors.borderPrimary}`,
-    backgroundColor: 'transparent',
-    color: colors.textSecondary,
-    cursor: 'pointer',
-    fontSize: font.base,
-  },
-  saveBtn: {
-    padding: '8px 20px',
-    borderRadius: radius.sm,
-    border: 'none',
-    backgroundColor: colors.accent,
-    color: 'var(--text-on-accent)',
-    cursor: 'pointer',
-    fontSize: font.base,
-    fontWeight: 500,
   },
 };
 

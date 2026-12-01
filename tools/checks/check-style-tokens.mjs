@@ -21,6 +21,11 @@
 //         同一样式块内禁止配 var(--text-primary) / colors.textPrimary（亮色下暗底暗字不可读），
 //         必须使用 var(--text-on-accent)。
 //
+// 检查 7 原生 <select> 固定高度垂直偏位守卫：Windows WebView2/Chromium 中文字体下，
+//         对 select 元素或 *-select 类设置固定 height + 上下 padding: 0 且未禁用原生 appearance
+//         也未指定 line-height 时，选项文字会明显向上偏位。应改用对称 padding、appearance: none
+//         配合 line-height，或二选一场景直接用分段按钮。
+//
 // 用法：
 //   node tools/checks/check-style-tokens.mjs                          扫默认的两个源码根
 //   node tools/checks/check-style-tokens.mjs <相对仓库根的目录> ...    只扫指定目录（fixture 自测用）
@@ -109,6 +114,11 @@ const sizeReferencePattern = /var\(\s*(--(?:space|radius|font-size)-[\w-]+)/g
 const fixedHighlightImportPattern = /highlight\.js\/styles\/[^\s'"]+/
 const accentBgPattern = /\bbackground(?:Color)?\s*:\s*['"]?(?:var\(--accent\)|colors\.accent\b)/
 const primaryTextColorPattern = /\bcolor\s*:\s*['"]?(?:var\(--text-primary\)|colors\.textPrimary\b)/
+const selectRuleSelectorPattern = /(?:^|[\s,+>~])select(?=$|[\s.:#\[,+>~])|\.[a-z0-9_-]*select(?=$|[\s.:#\[,+>~])/i
+const fixedHeightPattern = /(?:^|[;\s])height\s*:\s*\d+(?:\.\d+)?px\b/i
+const zeroVerticalPaddingPattern = /(?:^|[;\s])padding\s*:\s*0(?:px)?(?:\s+[^;]+)?\s*(?:;|$)/i
+const appearanceNonePattern = /(?:-webkit-)?appearance\s*:\s*none\b/i
+const lineHeightPattern = /\bline-height\s*:/i
 const sizeReferences = []
 
 let scanned = 0
@@ -148,6 +158,26 @@ for (const { dir, label } of scanRoots) {
         }
       }
     })
+    if (rel.endsWith('.css')) {
+      const cssRaw = lines.join('\n')
+      const rulePattern = /([^{}@\/]+)\{([^{}]+)\}/g
+      for (const match of cssRaw.matchAll(rulePattern)) {
+        const selector = match[1].trim()
+        const body = match[2]
+        if (!selectRuleSelectorPattern.test(selector)) continue
+        if (
+          fixedHeightPattern.test(body) &&
+          zeroVerticalPaddingPattern.test(body) &&
+          !appearanceNonePattern.test(body) &&
+          !lineHeightPattern.test(body)
+        ) {
+          const lineNo = cssRaw.slice(0, match.index).split('\n').length
+          violations.push(
+            `${rel}:${lineNo} 原生 select 固定 height 且上下 padding 为 0（缺少 appearance: none 或 line-height，Windows 下文字会垂直偏位）`,
+          )
+        }
+      }
+    }
   }
 }
 
