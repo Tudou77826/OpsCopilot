@@ -99,11 +99,12 @@ export function ProductToolbar({ status = '就绪', theme, onNewConnection, onTh
             </div>);
 }
 
-export function ProductNavigation({ isSidebarOpen, sidebarTab, toggleSidebar, isQuickCommandOpen, onToggleQuickCommands, tabs = ['sessions','troubleshoot','chat','knowledge','script'], companionHost, companionEnabled, onOpenCompanion, onOpenDatabase, databaseSelected }: {
+export function ProductNavigation({ isSidebarOpen, sidebarTab, toggleSidebar, isQuickCommandOpen, onToggleQuickCommands, tabs = ['sessions','troubleshoot','chat','knowledge','script'], companionHost, companionEnabled, onOpenCompanion, onOpenDatabase, databaseSelected, troubleshootingActive = false, troubleshootingTopic }: {
   isSidebarOpen: boolean; sidebarTab: ProductTab; toggleSidebar(tab: ProductTab): void;
   isQuickCommandOpen: boolean; onToggleQuickCommands(): void; tabs?: ProductTab[];
   companionHost?: CompanionHost; companionEnabled?: boolean; onOpenCompanion?(): void;
   onOpenDatabase?(): void; databaseSelected?: boolean;
+  troubleshootingActive?: boolean; troubleshootingTopic?: string;
 }) {
   const setIsQuickCommandOpen = (_value: boolean) => onToggleQuickCommands();
   return (<div style={styles.rightNav}>
@@ -124,13 +125,33 @@ export function ProductNavigation({ isSidebarOpen, sidebarTab, toggleSidebar, is
                     <div
                         style={{
                             ...styles.navIcon,
+                            position: 'relative',
+                            color: (isSidebarOpen && sidebarTab === 'troubleshoot') || troubleshootingActive ? 'var(--accent)' : undefined,
                             backgroundColor: (isSidebarOpen && sidebarTab === 'troubleshoot') ? 'var(--bg-elevated)' : 'transparent',
                             borderRight: (isSidebarOpen && sidebarTab === 'troubleshoot') ? '2px solid var(--accent)' : '2px solid transparent'
                         }}
                         onClick={() => toggleSidebar('troubleshoot')}
-                        title="定位助手"
+                        title={troubleshootingActive ? `定位进行中：${troubleshootingTopic || '当前定位会话'}` : '定位助手 — 开启故障定位会话'}
+                        aria-label={troubleshootingActive ? '定位助手（定位进行中）' : '定位助手'}
+                        data-testid="nav-icon-troubleshoot"
                     >
                         {TbStethoscope({ size: 20 })}
+                        {troubleshootingActive && (
+                            <span
+                                data-testid="nav-troubleshoot-active-dot"
+                                style={{
+                                    position: 'absolute',
+                                    top: '8px',
+                                    right: '8px',
+                                    width: '8px',
+                                    height: '8px',
+                                    borderRadius: '50%',
+                                    backgroundColor: 'var(--severity-success)',
+                                    border: '1.5px solid var(--bg-secondary)',
+                                    boxShadow: '0 0 6px color-mix(in srgb, var(--severity-success) 70%, transparent)',
+                                }}
+                            />
+                        )}
                     </div>
                     )}
                     {tabs.includes('knowledge') && (

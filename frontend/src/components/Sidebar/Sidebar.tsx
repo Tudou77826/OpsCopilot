@@ -43,11 +43,12 @@ interface SidebarProps {
     onTypeCommand?: (command: string) => void;
     onOpenKnowledgeSource?: (target: Omit<KnowledgeTarget, 'requestId'>) => void;
     knowledgeTarget?: KnowledgeTarget | null;
+    onTroubleshootingChange?: (state: { active: boolean; topic: string }) => void;
 }
 
 const Sidebar: React.FC<SidebarProps> = ({
     isOpen, activeTab, onToggle, onConnect, activeTerminalId, terminals, activeWorkspaceTitle, pageOptions, activePageReference,
-    onTypeCommand, onOpenKnowledgeSource, knowledgeTarget, companionHost, socialHost, companionEnabled, onManageCompanion,
+    onTypeCommand, onOpenKnowledgeSource, knowledgeTarget, companionHost, socialHost, companionEnabled, onManageCompanion, onTroubleshootingChange,
 }) => {
     const [editingScriptId, setEditingScriptId] = useState<string | null>(null);
     const scriptListRef = useRef<any>(null);
@@ -112,6 +113,7 @@ const Sidebar: React.FC<SidebarProps> = ({
                                 activeTerminalTitle={terminals.find(terminal => terminal.id === activeTerminalId)?.title}
                                 onTypeCommand={onTypeCommand}
                                 onOpenSource={onOpenKnowledgeSource}
+                                onInvestigationChange={onTroubleshootingChange}
                             />
                         </div>
 

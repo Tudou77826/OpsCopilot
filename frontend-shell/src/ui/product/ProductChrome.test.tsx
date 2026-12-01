@@ -20,6 +20,15 @@ describe('desktop product reuse', () => {
    view.rerender(<ProductNavigation isSidebarOpen={false} sidebarTab="chat" toggleSidebar={toggle} isQuickCommandOpen={false} onToggleQuickCommands={vi.fn()}/>);
    expect(entry).toHaveAttribute('aria-pressed','false');
  });
+ it('shows an active indicator on the troubleshoot navigation icon when a troubleshooting session is running', () => {
+   const view = render(<ProductNavigation isSidebarOpen={false} sidebarTab="sessions" toggleSidebar={vi.fn()} isQuickCommandOpen={false} onToggleQuickCommands={vi.fn()} />);
+   expect(screen.queryByTestId('nav-troubleshoot-active-dot')).toBeNull();
+   expect(screen.getByTestId('nav-icon-troubleshoot')).toHaveAttribute('title', '定位助手 — 开启故障定位会话');
+
+   view.rerender(<ProductNavigation isSidebarOpen={false} sidebarTab="sessions" toggleSidebar={vi.fn()} isQuickCommandOpen={false} onToggleQuickCommands={vi.fn()} troubleshootingActive troubleshootingTopic="CPU 飙高" />);
+   expect(screen.getByTestId('nav-troubleshoot-active-dot')).toBeTruthy();
+   expect(screen.getByTestId('nav-icon-troubleshoot')).toHaveAttribute('title', '定位进行中：CPU 飙高');
+ });
  it('uses theme border colors for the quick-command panel and group dividers', async () => {
    const host={execute:vi.fn(),storage:{load:vi.fn(async()=>[{id:'one',name:'测试命令',content:'pwd',group:'default'}]),add:vi.fn(),update:vi.fn(),remove:vi.fn(),reorder:vi.fn()}};
    render(<ToastProvider><QuickCommandPanel host={host} isOpen onExecute={host.execute}/></ToastProvider>);

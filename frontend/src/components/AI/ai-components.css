@@ -510,6 +510,274 @@
 }
 .ai-empty-composer { position: relative; width: min(100%, 430px); }
 .ai-empty-composer .ai-composer { padding: 0; border: 0; background: transparent; }
+
+/* ── Troubleshooting Launchpad & Recording Feedback (Issue #86) ── */
+.ai-troubleshoot-stage {
+    padding: 36px 24px 48px;
+}
+.ai-troubleshoot-stage h4 {
+    margin: 0 0 20px;
+}
+.ai-troubleshoot-badge {
+    position: relative;
+    width: 44px;
+    height: 44px;
+    display: grid;
+    place-items: center;
+    margin-bottom: 12px;
+    border-radius: 12px;
+    border: 1px solid color-mix(in srgb, var(--accent) 36%, var(--border));
+    background: linear-gradient(145deg, color-mix(in srgb, var(--accent) 16%, var(--bg-elevated)), var(--bg-primary));
+    color: var(--accent);
+    box-shadow: 0 8px 22px var(--shadow);
+}
+.ai-troubleshoot-launchpad {
+    position: relative;
+    width: min(100%, 380px);
+    display: flex;
+    flex-direction: column;
+    border-radius: 12px;
+    border: 1px solid var(--border);
+    background: var(--bg-primary);
+    box-shadow: 0 8px 24px color-mix(in srgb, var(--shadow) 70%, transparent);
+    overflow: hidden;
+    text-align: left;
+    transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+.ai-troubleshoot-launchpad:focus-within {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 18%, transparent);
+}
+.ai-troubleshoot-input {
+    width: 100%;
+    min-height: 60px;
+    max-height: 140px;
+    padding: 12px 14px 8px;
+    border: 0;
+    outline: none;
+    resize: none;
+    background: transparent;
+    color: var(--text-primary);
+    font: inherit;
+    font-size: 13px;
+    line-height: 1.55;
+    box-sizing: border-box;
+}
+.ai-troubleshoot-input::placeholder {
+    color: var(--text-muted);
+}
+.ai-troubleshoot-footer {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 6px 10px 10px 14px;
+}
+.ai-troubleshoot-terminal {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    max-width: 190px;
+    font-size: 11px;
+    color: var(--text-secondary);
+}
+.ai-troubleshoot-terminal i {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    flex-shrink: 0;
+    background: var(--severity-success);
+    box-shadow: 0 0 6px color-mix(in srgb, var(--severity-success) 65%, transparent);
+}
+.ai-troubleshoot-terminal span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.ai-troubleshoot-start-btn {
+    height: 30px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 7px;
+    padding: 0 14px;
+    border: none;
+    border-radius: var(--radius-sm);
+    background: var(--accent);
+    color: var(--text-on-accent);
+    font-size: 12.5px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: opacity 0.15s ease, transform 0.1s ease;
+    white-space: nowrap;
+}
+.ai-troubleshoot-start-btn:hover:not(:disabled) {
+    opacity: 0.92;
+}
+.ai-troubleshoot-start-btn:active:not(:disabled) {
+    transform: translateY(0.5px);
+}
+.ai-troubleshoot-start-btn:disabled {
+    opacity: 0.4;
+    cursor: not-allowed;
+}
+.ai-rec-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: currentColor;
+    flex-shrink: 0;
+}
+.ai-troubleshoot-flow {
+    position: relative;
+    width: min(100%, 360px);
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+}
+.ai-flow-entry {
+    width: 100%;
+    height: 28px;
+    display: block;
+    overflow: visible;
+}
+.ai-flow-entry path,
+.ai-flow-assist svg path,
+.ai-flow-return svg path {
+    fill: none;
+    stroke: var(--border);
+    stroke-width: 1.25;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+    transition: stroke 0.2s ease;
+}
+.ai-troubleshoot-stage.is-armed .ai-flow-entry path {
+    stroke: color-mix(in srgb, var(--accent) 55%, var(--border));
+}
+.ai-troubleshoot-effects {
+    position: relative;
+    width: 100%;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 62px minmax(0, 1fr);
+    align-items: center;
+}
+.ai-troubleshoot-effect {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    padding: 8px 8px;
+    border-radius: 9px;
+    border: 1px solid var(--border-subtle);
+    background: color-mix(in srgb, var(--bg-elevated) 55%, transparent);
+    color: var(--text-muted);
+    font-size: 11.5px;
+    font-weight: 500;
+    white-space: nowrap;
+    transition: border-color 0.2s ease, background-color 0.2s ease, color 0.2s ease;
+}
+.ai-troubleshoot-effect-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+}
+.ai-troubleshoot-effect.is-kb .ai-troubleshoot-effect-icon {
+    color: var(--stage-blue);
+}
+.ai-effect-rec-dot {
+    display: inline-block;
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--severity-danger);
+    opacity: 0.72;
+    transition: opacity 0.2s ease, box-shadow 0.2s ease;
+}
+.ai-flow-assist {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 1px;
+    padding: 0 2px;
+}
+.ai-flow-label {
+    font-size: 10px;
+    line-height: 1;
+    color: var(--text-muted);
+    white-space: nowrap;
+    transition: color 0.2s ease;
+}
+.ai-flow-assist svg {
+    width: 100%;
+    height: 12px;
+    display: block;
+    overflow: visible;
+}
+.ai-troubleshoot-stage.is-armed .ai-flow-assist svg path {
+    stroke: color-mix(in srgb, var(--stage-blue) 65%, var(--border));
+}
+.ai-troubleshoot-stage.is-armed .ai-flow-label {
+    color: var(--text-secondary);
+}
+.ai-flow-return {
+    position: relative;
+    width: 100%;
+    height: 32px;
+}
+.ai-flow-return svg {
+    width: 100%;
+    height: 32px;
+    display: block;
+    overflow: visible;
+}
+.ai-flow-return-path {
+    stroke-dasharray: 4 3;
+}
+.ai-troubleshoot-stage.is-armed .ai-flow-return-path {
+    stroke: color-mix(in srgb, var(--severity-success) 60%, var(--border));
+    animation: ai-flow-dash 1.6s linear infinite;
+}
+.ai-troubleshoot-stage.is-armed .ai-flow-return .is-return-arrow {
+    stroke: color-mix(in srgb, var(--severity-success) 70%, var(--border));
+}
+.ai-flow-return-label {
+    position: absolute;
+    left: 50%;
+    top: 20px;
+    transform: translate(-50%, -50%);
+    padding: 1px 8px;
+    border-radius: 999px;
+    background: var(--bg-secondary);
+    border: 1px solid var(--border-subtle);
+    color: var(--text-muted);
+    font-size: 10px;
+    line-height: 1.4;
+    white-space: nowrap;
+    transition: border-color 0.2s ease, color 0.2s ease;
+}
+.ai-troubleshoot-stage.is-armed .ai-flow-return-label {
+    border-color: color-mix(in srgb, var(--severity-success) 40%, var(--border));
+    color: var(--text-secondary);
+}
+.ai-troubleshoot-stage.is-armed .ai-troubleshoot-effect {
+    color: var(--text-primary);
+    background: color-mix(in srgb, var(--bg-elevated) 85%, transparent);
+}
+.ai-troubleshoot-stage.is-armed .ai-troubleshoot-effect.is-kb {
+    border-color: color-mix(in srgb, var(--stage-blue) 45%, var(--border));
+}
+.ai-troubleshoot-stage.is-armed .ai-troubleshoot-effect.is-rec {
+    border-color: color-mix(in srgb, var(--severity-danger) 42%, var(--border));
+}
+.ai-troubleshoot-stage.is-armed .ai-effect-rec-dot {
+    opacity: 1;
+    box-shadow: 0 0 7px color-mix(in srgb, var(--severity-danger) 65%, transparent);
+}
+@keyframes ai-flow-dash {
+    to { stroke-dashoffset: -14; }
+}
 .ai-session-bar,
 .ai-chat-subheader {
     min-height: 39px;

@@ -1,5 +1,5 @@
 import { render, screen, fireEvent } from '@testing-library/react';
-import { describe, it, expect, vi } from 'vitest';
+import { describe, it, expect, vi, beforeAll, beforeEach } from 'vitest';
 import TroubleshootingPanel from './TroubleshootingPanel';
 
 vi.mock('./SessionReviewModal', () => ({
@@ -48,23 +48,32 @@ describe('TroubleshootingPanel', () => {
         } as any;
     });
 
-    it('renders initial empty state correctly', () => {
-        render(<TroubleshootingPanel />);
-        expect(screen.getByTitle('发送')).toBeInTheDocument();
-        expect(screen.getByPlaceholderText(/例如：/i)).toBeInTheDocument();
+    it('renders a minimal troubleshooting trigger with closed-loop flow diagram', () => {
+        render(<TroubleshootingPanel activeTerminalTitle="prod-01" />);
+        expect(screen.getByText('故障定位')).toBeInTheDocument();
+        expect(screen.getByText('prod-01')).toBeInTheDocument();
+        expect(screen.getByText('知识库指引')).toBeInTheDocument();
+        expect(screen.getByText('辅助定位')).toBeInTheDocument();
+        expect(screen.getByText('记录排查动作')).toBeInTheDocument();
+        expect(screen.getByText('反哺知识库')).toBeInTheDocument();
+        const startBtn = screen.getByRole('button', { name: '开始定位' });
+        expect(startBtn).toBeDisabled();
+        expect(screen.getByPlaceholderText('描述遇到的现象…')).toBeInTheDocument();
     });
 
-    it('starts investigation when clicking start button', async () => {
-        render(<TroubleshootingPanel />);
+    it('starts investigation and preserves original session bar', async () => {
+        const onInvestigationChange = vi.fn();
+        render(<TroubleshootingPanel onInvestigationChange={onInvestigationChange} />);
 
-        const input = screen.getByPlaceholderText(/例如：/i);
+        const input = screen.getByPlaceholderText('描述遇到的现象…');
         fireEvent.change(input, { target: { value: 'CPU high' } });
 
-        const startBtn = screen.getByTitle('发送');
+        const startBtn = screen.getByRole('button', { name: '开始定位' });
         fireEvent.click(startBtn);
 
         expect(mockStartSession).toHaveBeenCalledWith('CPU high');
-        // Should show stop button
+        expect(onInvestigationChange).toHaveBeenLastCalledWith({ active: true, topic: 'CPU high' });
+        expect(screen.getByText('定位会话')).toBeInTheDocument();
         expect(screen.getByText('整理排查结论')).toBeInTheDocument();
     });
 
@@ -78,8 +87,8 @@ describe('TroubleshootingPanel', () => {
         render(<TroubleshootingPanel />);
 
         // Start
-        fireEvent.change(screen.getByPlaceholderText(/例如：/i), { target: { value: 'Issue' } });
-        fireEvent.click(screen.getByTitle('发送'));
+        fireEvent.change(screen.getByPlaceholderText('描述遇到的现象…'), { target: { value: 'Issue' } });
+        fireEvent.click(screen.getByRole('button', { name: '开始定位' }));
 
         // Wait for async operations (using findBy which waits)
         expect(await screen.findByText('定位思路')).toBeInTheDocument();
@@ -92,8 +101,8 @@ describe('TroubleshootingPanel', () => {
         render(<TroubleshootingPanel />);
 
         // Start first
-        fireEvent.change(screen.getByPlaceholderText(/例如：/i), { target: { value: 'Issue' } });
-        fireEvent.click(screen.getByTitle('发送'));
+        fireEvent.change(screen.getByPlaceholderText('描述遇到的现象…'), { target: { value: 'Issue' } });
+        fireEvent.click(screen.getByRole('button', { name: '开始定位' }));
 
         // Click stop
         fireEvent.click(screen.getByText('整理排查结论'));

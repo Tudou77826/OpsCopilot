@@ -107,6 +107,7 @@ function App() {
         },render:()=> <AssistantDatabaseWorkspaceView workspace={w} ready={assistantDatabase.ready}/>})),
     ],[databaseRequest,assistantDatabase.items,assistantDatabase.ready,assistantFiles.items,assistantFiles.ready]);
     const [knowledgeTarget, setKnowledgeTarget] = useState<KnowledgeTarget | null>(null);
+    const [troubleshootingState, setTroubleshootingState] = useState<{ active: boolean; topic: string }>({ active: false, topic: '' });
     const [isBroadcastMode, setIsBroadcastMode] = useState(false);
     const [broadcastIds, setBroadcastIds] = useState<string[]>([]);
     const [isConfirmCloseOpen, setIsConfirmCloseOpen] = useState(false);
@@ -809,8 +810,9 @@ function App() {
                     onTypeCommand={handleQuickCommand}
                     onOpenKnowledgeSource={handleOpenKnowledgeSource}
                     knowledgeTarget={knowledgeTarget}
+                    onTroubleshootingChange={setTroubleshootingState}
                 />}
-            navigation={<ProductNavigation onOpenDatabase={() => { setDatabaseRequest(v => v + 1); setIsSidebarOpen(false); }} databaseSelected={workspaceKind === 'database'} companionHost={wailsCompanionHost} companionEnabled={companionEnabled} isSidebarOpen={isSidebarOpen} sidebarTab={sidebarTab} toggleSidebar={toggleSidebar} isQuickCommandOpen={isQuickCommandOpen} onToggleQuickCommands={() => setIsQuickCommandOpen(!isQuickCommandOpen)} />}
+            navigation={<ProductNavigation onOpenDatabase={() => { setDatabaseRequest(v => v + 1); setIsSidebarOpen(false); }} databaseSelected={workspaceKind === 'database'} companionHost={wailsCompanionHost} companionEnabled={companionEnabled} isSidebarOpen={isSidebarOpen} sidebarTab={sidebarTab} toggleSidebar={toggleSidebar} isQuickCommandOpen={isQuickCommandOpen} onToggleQuickCommands={() => setIsQuickCommandOpen(!isQuickCommandOpen)} troubleshootingActive={troubleshootingState.active} troubleshootingTopic={troubleshootingState.topic} />}
             footer={<BottomBar onOpenServiceSettings={() => {
                 setSettingsInitialTab('servicecenter');
                 setIsSettingsOpen(true);

@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { TbArrowRight, TbFileDescription, TbSparkles, TbX } from 'react-icons/tb';
+import { TbArrowRight, TbBook2, TbFileDescription, TbSparkles, TbStethoscope, TbX } from 'react-icons/tb';
 import SessionReviewModal, { ArchiveParams } from './SessionReviewModal';
 import { confirmDialog } from '../ConfirmDialog/ConfirmDialog';
 import {
@@ -27,9 +27,10 @@ interface TroubleshootingPanelProps {
     activeTerminalTitle?: string;
     onTypeCommand?: (command: string) => void;
     onOpenSource?: (target: Omit<KnowledgeTarget, 'requestId'>) => void;
+    onInvestigationChange?: (state: { active: boolean; topic: string }) => void;
 }
 
-const TroubleshootingPanel: React.FC<TroubleshootingPanelProps> = ({ activeTerminalTitle, onTypeCommand, onOpenSource }) => {
+const TroubleshootingPanel: React.FC<TroubleshootingPanelProps> = ({ activeTerminalTitle, onTypeCommand, onOpenSource, onInvestigationChange }) => {
     const [isInvestigating, setIsInvestigating] = useState(false);
     const [input, setInput] = useState('');
     const [messages, setMessages] = useState<Message[]>([]);
@@ -47,6 +48,10 @@ const TroubleshootingPanel: React.FC<TroubleshootingPanelProps> = ({ activeTermi
     const [isReviewModalOpen, setIsReviewModalOpen] = useState(false);
     const [isPolishing, setIsPolishing] = useState(false);
     const messagesEndRef = useRef<HTMLDivElement>(null);
+
+    useEffect(() => {
+        onInvestigationChange?.({ active: isInvestigating, topic: originalProblem });
+    }, [isInvestigating, originalProblem, onInvestigationChange]);
 
     const extractDocFromReadingMessage = (message: string): string | null => {
         const idx = message.indexOf('正在阅读文档:');
@@ -435,19 +440,74 @@ const TroubleshootingPanel: React.FC<TroubleshootingPanelProps> = ({ activeTermi
             ) : (
             <>
             {!isInvestigating ? (
-                <div className="ai-empty-stage">
-                    <div className="ai-empty-glyph" aria-hidden="true"><span>OC</span><i /><i /><i /></div>
-                    <span className="ai-empty-eyebrow">OPS KNOWLEDGE ENGINE</span>
-                    <h4>从现象开始定位</h4>
-                    <p>描述错误、影响范围和发生时间，AI 将结合知识库给出可验证的定位思路。</p>
-                    <div className="ai-empty-composer">
-                        <AIComposer
+                <div className={`ai-empty-stage ai-troubleshoot-stage${input.trim() ? ' is-armed' : ''}`}>
+                    <div className="ai-troubleshoot-badge" aria-hidden="true">{TbStethoscope({ size: 22 })}</div>
+                    <h4>故障定位</h4>
+                    <div className="ai-troubleshoot-launchpad">
+                        <textarea
+                            className="ai-troubleshoot-input"
                             value={input}
-                            onChange={setInput}
-                            onSend={handleStart}
-                            placeholder="例如：服务器 CPU 占用率过高..."
-                            contexts={activeTerminalTitle ? [{ id: 'terminal', label: `● SSH · ${activeTerminalTitle}`, active: true }] : []}
+                            onChange={(e) => setInput(e.target.value)}
+                            onKeyDown={(e) => {
+                                if (e.nativeEvent.isComposing) return;
+                                if (e.key === 'Enter' && !e.shiftKey) {
+                                    e.preventDefault();
+                                    if (input.trim()) void handleStart();
+                                }
+                            }}
+                            placeholder="描述遇到的现象…"
+                            rows={2}
                         />
+                        <div className="ai-troubleshoot-footer">
+                            {activeTerminalTitle ? (
+                                <span className="ai-troubleshoot-terminal" title={activeTerminalTitle}>
+                                    <i aria-hidden="true" />
+                                    <span>{activeTerminalTitle}</span>
+                                </span>
+                            ) : <span />}
+                            <button
+                                type="button"
+                                className="ai-troubleshoot-start-btn"
+                                onClick={() => void handleStart()}
+                                disabled={!input.trim()}
+                                title="开始定位"
+                            >
+                                <span className="ai-rec-dot" aria-hidden="true" />
+                                <span>开始定位</span>
+                            </button>
+                        </div>
+                    </div>
+                    <div className="ai-troubleshoot-flow" aria-label="开始定位后将同步触发知识库指引与排查记录，并形成知识反哺闭环">
+                        <svg className="ai-flow-entry" viewBox="0 0 360 28" preserveAspectRatio="none" aria-hidden="true">
+                            <path d="M180 0 V10 Q180 14 174 14 H76 Q70 14 70 18 V25" />
+                            <path d="M180 0 V10 Q180 14 186 14 H284 Q290 14 290 18 V25" />
+                            <path className="ai-flow-arrow" d="M66.5 21.5 L70 25.5 L73.5 21.5" />
+                            <path className="ai-flow-arrow" d="M286.5 21.5 L290 25.5 L293.5 21.5" />
+                        </svg>
+                        <div className="ai-troubleshoot-effects">
+                            <div className="ai-troubleshoot-effect is-kb">
+                                <span className="ai-troubleshoot-effect-icon" aria-hidden="true">{TbBook2({ size: 15 })}</span>
+                                <span>知识库指引</span>
+                            </div>
+                            <div className="ai-flow-assist" aria-hidden="true">
+                                <span className="ai-flow-label">辅助定位</span>
+                                <svg viewBox="0 0 56 12" preserveAspectRatio="none">
+                                    <path d="M2 6 H52" />
+                                    <path className="ai-flow-arrow" d="M47.5 2.5 L52.5 6 L47.5 9.5" />
+                                </svg>
+                            </div>
+                            <div className="ai-troubleshoot-effect is-rec">
+                                <span className="ai-troubleshoot-effect-icon" aria-hidden="true"><i className="ai-effect-rec-dot" /></span>
+                                <span>记录排查动作</span>
+                            </div>
+                        </div>
+                        <div className="ai-flow-return" aria-hidden="true">
+                            <svg viewBox="0 0 360 32" preserveAspectRatio="none">
+                                <path className="ai-flow-return-path" d="M290 2 V14 Q290 20 284 20 H76 Q70 20 70 14 V5" />
+                                <path className="ai-flow-arrow is-return-arrow" d="M66.5 8.5 L70 4.5 L73.5 8.5" />
+                            </svg>
+                            <span className="ai-flow-return-label">反哺知识库</span>
+                        </div>
                     </div>
                 </div>
             ) : (
