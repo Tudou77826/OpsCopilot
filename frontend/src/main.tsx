@@ -17,6 +17,7 @@ import App from './App'
 import { ToastProvider } from './components/Toast/Toast'
 import ConfirmDialogInternal from './components/ConfirmDialog/ConfirmDialog'
 import DesktopRuntimeNotice from './components/DesktopRuntimeNotice'
+import { GlobalFileDropGuard } from '@opscopilot/shell-terminal/ui'
 
 const container = document.getElementById('root')
 
@@ -25,6 +26,7 @@ const root = createRoot(container!)
 root.render(
     <React.StrictMode>
         <ToastProvider>
+            <GlobalFileDropGuard />
             <App/>
             <DesktopRuntimeNotice />
             <ConfirmDialogInternal />

@@ -42,6 +42,11 @@ export type {
 } from './ports';
 // 阶段 4：文件传输纵切
 export { default as FilesPanel } from './filetransfer/FilesPanel';
+export {
+  default as GlobalFileDropGuard,
+  installGlobalFileDropGuard,
+  isFileOrUriDrag,
+} from './filetransfer/globalFileDropGuard';
 export { IconButton, ResourceLibraryIcon } from './controls/IconButton';
 export type {
   FileTransferHost,

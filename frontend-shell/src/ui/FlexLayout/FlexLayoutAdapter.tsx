@@ -8,9 +8,43 @@ import { TimestampResult } from '../timestampParser';
 import { TerminalRuntime } from '../ports';
 import { createInitialLayout } from './layoutConfig';
 import { confirmDialog } from '../feedback/ConfirmDialog';
+import { isFileOrUriDrag } from '../filetransfer/globalFileDropGuard';
 import type { TerminalWorkspaceController } from '../../workspace/controller';
 
 const FILE_TRANSFER_TAB_ID = 'file-transfer';
+const FLEX_TAB_DRAG_SOURCE_SELECTOR =
+    '.flexlayout__tab_button, .flexlayout__border_button, .flexlayout__tabset_header, .flexlayout__tabset_tabbar_outer';
+
+/**
+ * 清理 flexlayout-react 0.9.x 残留的静态 DragDropManager.dragState 与分屏遮罩（Issue #84）。
+ * 上游库在 clearDragMain() 中漏清静态 dragState，仅在 onDrop 中清空；
+ * 当页签拖拽移出窗口取消或未落入 Layout.onDrop 时，dragState 永久残留，
+ * 导致后续外部拖入文件也触发分屏预览且遮罩卡死。
+ */
+function clearFlexLayoutDragState(model: Model): void {
+    const layouts = (model as unknown as {
+        getLayouts?: () => Map<string, {
+            getController?: () => {
+                getDragDropManager?: () => {
+                    clearDragMain?: () => void;
+                    clearDragLocal?: () => void;
+                    constructor?: { dragState?: unknown };
+                };
+            } | undefined;
+        }>;
+    }).getLayouts?.();
+    if (!layouts) return;
+
+    for (const [, layout] of layouts) {
+        const ddm = layout?.getController?.()?.getDragDropManager?.();
+        if (!ddm) continue;
+        if (ddm.constructor && 'dragState' in ddm.constructor) {
+            ddm.constructor.dragState = undefined;
+        }
+        ddm.clearDragMain?.();
+        ddm.clearDragLocal?.();
+    }
+}
 
 export interface TerminalSession {
     id: string;
@@ -93,6 +127,7 @@ const FlexLayoutAdapter: React.FC<FlexLayoutAdapterProps> = ({
     const tabStripRef = useRef<HTMLElement | null>(null);
     const tabAutoScrollRafRef = useRef<number | null>(null);
     const lastTabDragPointRef = useRef({ x: 0, y: 0 });
+    const isInternalTabDragRef = useRef(false);
 
     const stopTabAutoScroll = useCallback(() => {
         if (tabAutoScrollRafRef.current !== null) {
@@ -123,7 +158,18 @@ const FlexLayoutAdapter: React.FC<FlexLayoutAdapterProps> = ({
         tabAutoScrollRafRef.current = requestAnimationFrame(step);
     }, []);
 
+    const handleLayoutDragStartCapture = useCallback((e: React.DragEvent) => {
+        const target = e.target as HTMLElement | null;
+        if (target?.closest?.(FLEX_TAB_DRAG_SOURCE_SELECTOR)) {
+            isInternalTabDragRef.current = true;
+        }
+    }, []);
+
     const handleLayoutDragOver = useCallback((e: React.DragEvent) => {
+        if (isFileOrUriDrag(e.nativeEvent)) {
+            stopTabAutoScroll();
+            return;
+        }
         const target = e.target as HTMLElement | null;
         const strip = target?.closest?.('.flexlayout__tabset_tabbar_inner') as HTMLElement | null;
         if (strip && strip.scrollWidth > strip.clientWidth) {
@@ -134,6 +180,11 @@ const FlexLayoutAdapter: React.FC<FlexLayoutAdapterProps> = ({
             stopTabAutoScroll();
         }
     }, [startTabAutoScroll, stopTabAutoScroll]);
+
+    const handleLayoutDragFinish = useCallback(() => {
+        isInternalTabDragRef.current = false;
+        stopTabAutoScroll();
+    }, [stopTabAutoScroll]);
 
     // 卸载时兜底停止滚动循环
     useEffect(() => () => stopTabAutoScroll(), [stopTabAutoScroll]);
@@ -155,6 +206,41 @@ const FlexLayoutAdapter: React.FC<FlexLayoutAdapterProps> = ({
 
     // Create model once
     const model = useMemo(() => Model.fromJson(createInitialLayout()), []);
+
+    // Issue #84：在 window 捕获阶段兜底清理 flexlayout 残留拖拽态。
+    // 1) flexlayout 在 TabButton/BorderButton.onDragEnd 里调用了 stopPropagation()，
+    //    且 clearDragMain() 未清静态 dragState，捕获阶段监听 dragend 可绕过之；
+    // 2) 外部文件拖入窗口（或非页签拖拽进入）时，若存在上次未落地的残留 dragState，
+    //    在 React Layout.onDragEnter 触发前即清空，彻底避免外部文件误触发分屏遮罩。
+    useEffect(() => {
+        const resetStaleDrag = () => {
+            isInternalTabDragRef.current = false;
+            stopTabAutoScroll();
+            clearFlexLayoutDragState(model);
+        };
+        const onWindowDragEnd = () => {
+            resetStaleDrag();
+        };
+        const onWindowDragEnter = (e: DragEvent) => {
+            if (!isInternalTabDragRef.current || isFileOrUriDrag(e)) {
+                resetStaleDrag();
+            }
+        };
+        const onWindowDrop = (e: DragEvent) => {
+            if (!isInternalTabDragRef.current || isFileOrUriDrag(e)) {
+                resetStaleDrag();
+            }
+        };
+        window.addEventListener('dragend', onWindowDragEnd, true);
+        window.addEventListener('dragenter', onWindowDragEnter, true);
+        window.addEventListener('drop', onWindowDrop, true);
+        return () => {
+            window.removeEventListener('dragend', onWindowDragEnd, true);
+            window.removeEventListener('dragenter', onWindowDragEnter, true);
+            window.removeEventListener('drop', onWindowDrop, true);
+            clearFlexLayoutDragState(model);
+        };
+    }, [model, stopTabAutoScroll]);
 
     useEffect(() => {
         onWorkspaceController?.({
@@ -598,9 +684,10 @@ const FlexLayoutAdapter: React.FC<FlexLayoutAdapterProps> = ({
     return (
         <div
             style={{ height: '100%', position: 'relative', overflow: 'hidden' }}
+            onDragStartCapture={handleLayoutDragStartCapture}
             onDragOver={handleLayoutDragOver}
-            onDrop={stopTabAutoScroll}
-            onDragEnd={stopTabAutoScroll}
+            onDrop={handleLayoutDragFinish}
+            onDragEnd={handleLayoutDragFinish}
             onPointerDown={(e) => {
                 if (e.nativeEvent.composedPath().some(node => node instanceof Element && node.hasAttribute('data-tab-context-menu'))) return;
                 setContextMenu(null);

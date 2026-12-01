@@ -901,36 +901,6 @@ const FilesPanel: React.FC<FilesPanelProps> = ({ activeTerminalId, terminals, ho
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, []);
 
-    // Global drag/drop interception: prevent browser defaults for managed file drags.
-    useEffect(() => {
-        const hasManagedFileDrag = (e: DragEvent) => {
-            const types = e.dataTransfer?.types ? Array.from(e.dataTransfer.types) : [];
-            return types.includes('Files') || types.includes('application/x-opscopilot-local-file') || !!draggedLocalEntryRef.current;
-        };
-        const onDragOver = (e: DragEvent) => {
-            if (hasManagedFileDrag(e)) e.preventDefault();
-        };
-        const onDrop = (e: DragEvent) => {
-            if (!hasManagedFileDrag(e)) return;
-            e.preventDefault();
-            // Allow to bubble if it lands on a managed pane (React handler or Wails OnFileDrop)
-            const remote = remotePaneRef.current;
-            const local = localPaneRef.current;
-            const target = e.target;
-            if (target instanceof Node) {
-                if (remote && remote.contains(target)) return;
-                if (local && local.contains(target)) return;
-            }
-            e.stopPropagation();
-        };
-        document.addEventListener('dragover', onDragOver, true);
-        document.addEventListener('drop', onDrop, true);
-        return () => {
-            document.removeEventListener('dragover', onDragOver, true);
-            document.removeEventListener('drop', onDrop, true);
-        };
-    }, []);
-
     useEffect(() => {
         const getObservedWidth = (entry?: ResizeObserverEntry) => {
             const borderBoxSize = entry?.borderBoxSize;

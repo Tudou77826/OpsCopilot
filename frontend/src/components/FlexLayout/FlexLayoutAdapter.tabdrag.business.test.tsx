@@ -226,3 +226,76 @@ describe('Tab 条拖拽边缘自动滚动（#66）', () => {
         }
     });
 });
+
+describe('页签拖拽移出窗口后不污染外部文件拖入（#84）', () => {
+    function makeTabDragDataTransfer() {
+        return {
+            types: ['text/plain'],
+            setData: vi.fn(),
+            setDragImage: vi.fn(),
+            effectAllowed: 'copyMove',
+            dropEffect: 'move',
+        };
+    }
+
+    function dispatchDragWithTransfer(
+        target: HTMLElement,
+        type: 'dragstart' | 'dragenter' | 'dragover' | 'dragleave' | 'drop' | 'dragend',
+        dataTransfer: Record<string, unknown>,
+        coords?: { clientX: number; clientY: number },
+    ) {
+        const ev = new Event(type, { bubbles: true, cancelable: true });
+        Object.defineProperty(ev, 'dataTransfer', { value: dataTransfer });
+        if (coords) {
+            Object.defineProperty(ev, 'clientX', { value: coords.clientX });
+            Object.defineProperty(ev, 'clientY', { value: coords.clientY });
+        }
+        fireEvent(target, ev);
+        return ev;
+    }
+
+    it('拖页签移出窗口以 dragend 结束后，外部拖入文件不会触发分屏遮罩', () => {
+        renderAdapter();
+        const tabButton = document.querySelector('.flexlayout__tab_button') as HTMLElement | null;
+        const layoutRoot = document.querySelector('.flexlayout__layout') as HTMLElement | null;
+        expect(tabButton).toBeTruthy();
+        expect(layoutRoot).toBeTruthy();
+
+        // 1. 开始拖拽页签，触发 flexlayout 写入静态 DragDropManager.dragState
+        dispatchDragWithTransfer(tabButton!, 'dragstart', makeTabDragDataTransfer(), { clientX: 40, clientY: 15 });
+        // 2. 鼠标移出窗口并在窗口外松手：仅触发 dragend（无 drop），且 TabButton.onDragEnd 会 stopPropagation
+        dispatchDragWithTransfer(tabButton!, 'dragend', makeTabDragDataTransfer());
+
+        // 3. 随后用户从 OS 拖入外部文件到主区域
+        const externalDt = { types: ['Files'], files: [new File(['log'], 'app.log')] };
+        dispatchDragWithTransfer(layoutRoot!, 'dragenter', externalDt, { clientX: 200, clientY: 200 });
+        dispatchDragWithTransfer(layoutRoot!, 'dragover', externalDt, { clientX: 200, clientY: 200 });
+
+        // 不应出现任何 flexlayout 分屏预览遮罩或边缘停靠指示器
+        expect(document.querySelector('.flexlayout__outline_rect')).toBeNull();
+        expect(document.querySelector('.flexlayout__edge_rect')).toBeNull();
+
+        // 松开外部文件后仍无残留遮罩
+        dispatchDragWithTransfer(layoutRoot!, 'drop', externalDt, { clientX: 200, clientY: 200 });
+        expect(document.querySelector('.flexlayout__outline_rect')).toBeNull();
+    });
+
+    it('即使窗口外松手丢失了 dragend，外部拖入文件时也会先清理残留 dragState 且不出现分屏遮罩', () => {
+        renderAdapter();
+        const tabButton = document.querySelector('.flexlayout__tab_button') as HTMLElement | null;
+        const layoutRoot = document.querySelector('.flexlayout__layout') as HTMLElement | null;
+        expect(tabButton).toBeTruthy();
+        expect(layoutRoot).toBeTruthy();
+
+        // 模拟 WebView2 拖出窗口后丢失 dragend 的极端情况
+        dispatchDragWithTransfer(tabButton!, 'dragstart', makeTabDragDataTransfer(), { clientX: 40, clientY: 15 });
+
+        const externalDt = { types: ['Files'], files: [new File(['zip'], 'bundle.zip')] };
+        dispatchDragWithTransfer(layoutRoot!, 'dragenter', externalDt, { clientX: 220, clientY: 180 });
+        dispatchDragWithTransfer(layoutRoot!, 'dragover', externalDt, { clientX: 220, clientY: 180 });
+        dispatchDragWithTransfer(layoutRoot!, 'drop', externalDt, { clientX: 220, clientY: 180 });
+
+        expect(document.querySelector('.flexlayout__outline_rect')).toBeNull();
+        expect(document.querySelector('.flexlayout__edge_rect')).toBeNull();
+    });
+});

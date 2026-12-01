@@ -3,7 +3,7 @@ import { createRoot } from 'react-dom/client';
 import { App, SidecarEndpoint } from './App';
 import { DatabasePreview } from './DatabasePreview';
 import type { HostCapabilities } from '../ui';
-import { ToastProvider, ConfirmDialogInternal, readPersistedTheme } from '../ui';
+import { ToastProvider, ConfirmDialogInternal, GlobalFileDropGuard, readPersistedTheme } from '../ui';
 import '../styles.css';
 
 // 共享产品组件（SessionManager/连接表单/快捷命令等）依赖 Toast 与确认框，
@@ -51,6 +51,7 @@ const BootstrapApp: React.FC = () => {
 
 createRoot(document.getElementById('root')!).render(
   <ToastProvider>
+    <GlobalFileDropGuard />
     <BootstrapApp />
     <ConfirmDialogInternal />
   </ToastProvider>

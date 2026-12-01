@@ -2,6 +2,7 @@ import React from 'react';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import FilesPanel, { getFileTransferLayoutMode, getStableFileTransferLayoutMode } from './FilesPanel';
+import { GlobalFileDropGuard } from './globalFileDropGuard';
 import { ConfirmDialogInternal } from '../feedback/ConfirmDialog';
 
 const json = (value: unknown) => Promise.resolve(JSON.stringify(value));
@@ -308,26 +309,31 @@ describe('FilesPanel responsive layout', () => {
     });
 
     it('prevents browser defaults for internal file drags outside managed panes', async () => {
+        const guard = render(<GlobalFileDropGuard />);
         renderPanel(1200);
 
-        await waitFor(() => expect(screen.getByText('local.txt')).toBeInTheDocument());
-        const localRow = screen.getByText('local.txt').closest('tr') as HTMLTableRowElement;
-        fireEvent.dragStart(localRow, {
-            dataTransfer: {
-                types: ['application/x-opscopilot-local-file'],
-                dropEffect: 'copy',
-                effectAllowed: 'copy',
-                setData: vi.fn(),
-            },
-        });
+        try {
+            await waitFor(() => expect(screen.getByText('local.txt')).toBeInTheDocument());
+            const localRow = screen.getByText('local.txt').closest('tr') as HTMLTableRowElement;
+            fireEvent.dragStart(localRow, {
+                dataTransfer: {
+                    types: ['application/x-opscopilot-local-file'],
+                    dropEffect: 'copy',
+                    effectAllowed: 'copy',
+                    setData: vi.fn(),
+                },
+            });
 
-        const dropEvent = new Event('drop', { bubbles: true, cancelable: true });
-        Object.defineProperty(dropEvent, 'dataTransfer', {
-            value: { types: ['application/x-opscopilot-local-file'] },
-        });
-        document.dispatchEvent(dropEvent);
+            const dropEvent = new Event('drop', { bubbles: true, cancelable: true });
+            Object.defineProperty(dropEvent, 'dataTransfer', {
+                value: { types: ['application/x-opscopilot-local-file'] },
+            });
+            document.dispatchEvent(dropEvent);
 
-        expect(dropEvent.defaultPrevented).toBe(true);
+            expect(dropEvent.defaultPrevented).toBe(true);
+        } finally {
+            guard.unmount();
+        }
     });
 
     it('uses host file-drop paths for external files dropped on the remote pane', async () => {
