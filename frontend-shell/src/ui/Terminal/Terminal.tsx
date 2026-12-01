@@ -689,7 +689,17 @@ const TerminalComponent = forwardRef<TerminalRef, TerminalProps>(({ id, sessionI
             ruleController.schedule('resize');
         });
 
-        const onBufferChangeDispose = term.buffer.onBufferChange(() => {
+        const onBufferChangeDispose = term.buffer.onBufferChange((buffer) => {
+            if (buffer?.type === 'alternate') {
+                currentInputRef.current = '';
+                currentLineRef.current = '';
+                setCompletionVisible(false);
+                completionVisibleRef.current = false;
+                if (debounceTimerRef.current) {
+                    clearTimeout(debounceTimerRef.current);
+                    debounceTimerRef.current = null;
+                }
+            }
             ruleController.invalidate();
             ruleController.schedule('buffer');
         });
@@ -698,6 +708,16 @@ const TerminalComponent = forwardRef<TerminalRef, TerminalProps>(({ id, sessionI
             stickToBottomRef.current = true;
             // Pass all data through to backend immediately
             onDataRef.current?.(data);
+
+            // In alternate screen buffer (vi/vim/less/top), never track shell
+            // command lines or pop up completion overlay that steals arrows.
+            if (term.buffer.active.type === 'alternate') {
+                if (completionVisibleRef.current) {
+                    setCompletionVisible(false);
+                    completionVisibleRef.current = false;
+                }
+                return;
+            }
 
             // Handle special keys for completion
             if (data === '\r' || data === '\n') {
@@ -774,8 +794,18 @@ const TerminalComponent = forwardRef<TerminalRef, TerminalProps>(({ id, sessionI
             if (debounceTimerRef.current) {
                 clearTimeout(debounceTimerRef.current);
             }
+            if (term.buffer.active.type === 'alternate') {
+                setCompletionVisible(false);
+                completionVisibleRef.current = false;
+                return;
+            }
 
             debounceTimerRef.current = setTimeout(() => {
+                if (term.buffer.active.type === 'alternate') {
+                    setCompletionVisible(false);
+                    completionVisibleRef.current = false;
+                    return;
+                }
                 const input = currentInputRef.current;
                 // Only trigger for alphanumeric input
                 if (input.length > 0 && /[a-zA-Z0-9_-]/.test(input[input.length - 1])) {

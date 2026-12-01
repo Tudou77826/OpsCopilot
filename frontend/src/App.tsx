@@ -34,7 +34,7 @@ import { applySkin, persistSkin, readPersistedSkinChoice } from '../../frontend-
 import { TimestampResult } from './utils/timestampParser';
 import { writeTerminalModeReset } from './terminalModeReset';
 import { flushTerminalInitialOutput } from './terminalOutputFlush';
-import { isTerminalStatusReply } from '../../frontend-shell/src/ui/Terminal/statusReplies';
+import { shouldKeepTerminalDataLocal } from '../../frontend-shell/src/ui/Terminal/statusReplies';
 import { KnowledgeTarget } from './components/AI';
 import type { main } from '../wailsjs/go/models';
 import { wailsDatabaseRuntime } from './shell-adapter/wailsDatabaseRuntime';
@@ -541,9 +541,10 @@ function App() {
     };
 
     const handleTerminalData = useCallback((id: string, data: string) => {
-        // A response to this terminal's cursor/status query belongs only to
-        // this PTY; it must never be broadcast as user input to other nodes.
-        if (isTerminalStatusReply(data)) {
+        // Protocol replies (CPR/DA/OSC color/DECRPM/DCS/XTWINOPS) and per-pane
+        // local events (focus in/out, mouse reports) belong only to this PTY;
+        // they must never be broadcast as user input to other nodes.
+        if (shouldKeepTerminalDataLocal(data)) {
             window.go?.main?.App?.Write(id, data);
             return;
         }
