@@ -15,6 +15,35 @@ const onlyKeys = (value, allowed, label) => {
 };
 
 export function validateCompanionPack(manifest, root, load = path => readFileSync(path)) {
+  if (manifest?.contractVersion === 3) {
+    onlyKeys(manifest, ['contractVersion','id','speciesId','style','frameSize','colorMode','staticAsset','stageScale','sceneBounds','ambient','assets','stages'], 'pack');
+    if (manifest.style !== 'chibi-webp' || manifest.colorMode !== 'animated-webp' || !Number.isInteger(manifest.frameSize) || manifest.frameSize < 128 || manifest.frameSize > 512 || !idPattern.test(manifest.id) || !idPattern.test(manifest.speciesId)) fail('Invalid animated WebP companion pack identity');
+    if (!manifest.assets || typeof manifest.assets !== 'object' || Array.isArray(manifest.assets) || !manifest.assets[manifest.staticAsset]) fail('Animated WebP pack requires assets and staticAsset');
+    const paths = new Set();
+    let bytes = 0;
+    for (const [id, asset] of Object.entries(manifest.assets)) {
+      onlyKeys(asset, ['path','role','width','height'], id);
+      if (!idPattern.test(id) || asset.role !== 'character' || asset.width !== manifest.frameSize || asset.height !== manifest.frameSize) fail(`Invalid WebP asset ${id}`);
+      if (typeof asset.path !== 'string' || isAbsolute(asset.path) || asset.path.includes('\\') || asset.path.includes(':') || !asset.path.endsWith('.webp') || asset.path.split('/').some(part => !part || part === '.' || part === '..')) fail(`Unsafe WebP asset path ${id}`);
+      const path = resolve(root, asset.path);
+      if (!path.startsWith(resolve(root) + sep) || paths.has(path)) fail(`Duplicate or escaped WebP asset ${id}`);
+      paths.add(path);
+      const data = load(path); bytes += data.length;
+      if (data.length < 16 || data.toString('ascii', 0, 4) !== 'RIFF' || data.toString('ascii', 8, 12) !== 'WEBP') fail(`Invalid WebP header: ${id}`);
+      if (data.length > 3500000) fail(`WebP asset budget exceeded: ${id}`);
+    }
+    if (bytes > 10000000) fail('Animated WebP pack exceeds asset budget');
+    if (!manifest.stages || Object.keys(manifest.stages).sort().join() !== [...stages].sort().join()) fail('Exactly three stages required');
+    for (const stage of stages) {
+      const clips = manifest.stages[stage];
+      if (!clips || Object.keys(clips).sort().join() !== [...actions].sort().join()) fail(`${stage}: complete actions required`);
+      for (const action of actions) {
+        const clip = clips[action];
+        if (!clip || !Array.isArray(clip.frames) || clip.frames.length < 1 || clip.frames.some(f => !manifest.assets[f])) fail(`Invalid WebP clip ${stage}/${action}`);
+      }
+    }
+    return { assets: Object.keys(manifest.assets).length, bytes };
+  }
   const detailed=manifest?.contractVersion===2;
   onlyKeys(manifest, detailed ? ['contractVersion','id','speciesId','style','frameSize','colorMode','paletteHues','stageScale','sceneBounds','ambient','locomotion','assets','stages'] : ['contractVersion','id','speciesId','style','palette','palettes','assets','stages'], 'pack');
   if (![1,2].includes(manifest.contractVersion) || manifest.style !== 'pixel' || !idPattern.test(manifest.id) || !idPattern.test(manifest.speciesId)) fail('Invalid companion pack identity or version');
@@ -124,7 +153,7 @@ export function checkCompanionAssets() {
   const packs = existsSync(root) ? readdirSync(root, { withFileTypes: true }).filter(entry => entry.isDirectory()) : [];
   if (!packs.some(pack => pack.name === 'lumen-v1')) fail('Required approved lumen-v1 pack is missing');
   const species = JSON.parse(readFileSync(resolve(root, '../../../../pkg/companion/species.json'), 'utf8'));
-  for (const item of species) if (!packs.some(pack => pack.name === `${item.id}-v${item.id==='lumen'?8:7}`)) fail(`Required species pack is missing: ${item.id}`);
+  for (const item of species) if (!packs.some(pack => pack.name === `${item.id}-v9`)) fail(`Required species pack is missing: ${item.id}`);
   for (const pack of packs) {
     const folder = resolve(root, pack.name);
     const manifest = JSON.parse(readFileSync(resolve(folder, 'manifest.json'), 'utf8'));

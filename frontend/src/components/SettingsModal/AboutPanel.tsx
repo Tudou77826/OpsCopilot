@@ -62,7 +62,7 @@ const friendlyError = (raw: string): string => {
     if (lower.includes('no such host') || lower.includes('dns') || lower.includes('lookup')) return '无法连接到更新服务器，请检查网络连接';
     if (lower.includes('connection refused') || lower.includes('network is unreachable')) return '网络不可用，请检查网络连接';
     if (lower.includes('tls') || lower.includes('certificate') || lower.includes('x509')) return '安全连接失败，请检查系统时间或网络代理设置';
-    if (lower.includes('403') || lower.includes('rate limit')) return '更新服务暂不可用，请稍后再试';
+    if (lower.includes('403') || lower.includes('rate limit')) return 'GitHub API 触发访问限流（403），请稍后再试或切换网络';
     if (lower.includes('404')) return '未找到可用更新';
     if (lower.includes('dial tcp') || lower.includes('connect')) return '无法连接到更新服务器，请检查网络连接';
     if (lower.includes('no network') || lower.includes('offline')) return '当前无网络连接';
@@ -113,16 +113,18 @@ const extractSingleReleaseBody = (body: string, tagName: string) => {
 const AboutPanel: React.FC = () => {
     const [currentVersion, setCurrentVersion] = useState('...');
     const [updateState, setUpdateState] = useState<UpdateState>('idle');
-    const [checkingStage, setCheckingStage] = useState<'github' | 'intranet'>('github');
+    const [checkingStage, setCheckingStage] = useState<'github' | 'intranet' | 'parallel'>('github');
     const [latestVersion, setLatestVersion] = useState('');
     const [downloadURL, setDownloadURL] = useState('');
     const [errorMsg, setErrorMsg] = useState('');
+    const [errorDetail, setErrorDetail] = useState('');
     const [progress, setProgress] = useState<DownloadProgress>({ bytesDownloaded: 0, bytesTotal: 0, percentage: 0, speedBps: 0 });
     // 下载过程提示：网络波动自动重试、断点续传等人读信息（显示在进度条下方）
     const [downloadMsg, setDownloadMsg] = useState('');
     const [releaseHistory, setReleaseHistory] = useState<ReleaseHistoryItem[]>([]);
     const [historyState, setHistoryState] = useState<'idle' | 'loading' | 'loaded' | 'error'>('idle');
     const [historyError, setHistoryError] = useState('');
+    const [historyErrorDetail, setHistoryErrorDetail] = useState('');
     const [releaseIndex, setReleaseIndex] = useState(0);
     const [pageDirection, setPageDirection] = useState<'next' | 'prev' | 'none'>('none');
     // 落后版本数（比当前版本新的 release 个数）；null = 未知，不显示徽标
@@ -155,9 +157,10 @@ const AboutPanel: React.FC = () => {
         setUpdateState('checking');
         setCheckingStage('github');
         setErrorMsg('');
+        setErrorDetail('');
         setVersionsBehind(null);
         const offStage = EventsOn('update-check-stage', (stage: string) => {
-            if (stage === 'github' || stage === 'intranet') setCheckingStage(stage);
+            if (stage === 'github' || stage === 'intranet' || stage === 'parallel') setCheckingStage(stage);
         });
         try {
             // @ts-ignore
@@ -171,6 +174,7 @@ const AboutPanel: React.FC = () => {
             if (status.error) {
                 setUpdateState('error');
                 setErrorMsg(friendlyError(status.error));
+                setErrorDetail(status.error);
                 return null;
             }
             if (status.hasUpdate && status.downloadUrl) {
@@ -206,8 +210,10 @@ const AboutPanel: React.FC = () => {
             }
             return status;
         } catch (e: any) {
+            const rawErr = e?.message || String(e);
             setUpdateState('error');
-            setErrorMsg(friendlyError(e.toString()));
+            setErrorMsg(friendlyError(rawErr));
+            setErrorDetail(rawErr);
             return null;
         } finally {
             offStage();
@@ -309,6 +315,7 @@ const AboutPanel: React.FC = () => {
     const handleLoadReleases = useCallback(async (preferredVersion = '') => {
         setHistoryState('loading');
         setHistoryError('');
+        setHistoryErrorDetail('');
         try {
             // @ts-ignore
             const raw = await window.go?.main?.App?.GetReleaseHistory?.();
@@ -321,6 +328,7 @@ const AboutPanel: React.FC = () => {
             if (resp.error) {
                 setHistoryState('error');
                 setHistoryError(friendlyHistoryError(resp.error));
+                setHistoryErrorDetail(resp.error);
                 return;
             }
             setReleaseHistory(resp.releases || []);
@@ -481,7 +489,13 @@ const AboutPanel: React.FC = () => {
                 {updateState === 'checking' && (
                     <div style={styles.statusBanner}>
                         <div style={styles.loadingSpinner} />
-                        <span style={styles.checkingText}>{checkingStage === 'github' ? '正在通过 GitHub 检查更新…' : 'GitHub 暂不可用，正在尝试内网服务…'}</span>
+                        <span style={styles.checkingText}>
+                            {checkingStage === 'parallel'
+                                ? '正在并行检查 GitHub 与内网更新服务…'
+                                : checkingStage === 'github'
+                                    ? '正在通过 GitHub 检查更新…'
+                                    : 'GitHub 暂不可用，正在尝试内网服务…'}
+                        </span>
                     </div>
                 )}
                 {updateState === 'no-update' && (
@@ -523,9 +537,16 @@ const AboutPanel: React.FC = () => {
                     <div style={styles.statusBannerOk}>下载完成，正在重启；启动后将自动准备数据库组件…</div>
                 )}
                 {updateState === 'error' && (
-                    <div style={styles.statusBannerError}>
-                        <span>{errorMsg}</span>
-                        <button style={styles.linkBtn} onClick={handleCheck}>重试</button>
+                    <div style={{ ...styles.statusBannerError, flexDirection: 'column', alignItems: 'stretch', gap: 4 }}>
+                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                            <span>{errorMsg}</span>
+                            <button style={styles.linkBtn} onClick={handleCheck}>重试</button>
+                        </div>
+                        {errorDetail && errorDetail !== errorMsg && (
+                            <div style={{ fontSize: 11, color: 'var(--text-muted)', fontFamily: 'var(--font-mono, monospace)', wordBreak: 'break-all', userSelect: 'text' }}>
+                                详情：{errorDetail}
+                            </div>
+                        )}
                     </div>
                 )}
                 <DesktopRuntimeNotice compact />
@@ -538,9 +559,16 @@ const AboutPanel: React.FC = () => {
                     </div>
                 )}
                 {historyState === 'error' && updateState !== 'error' && updateState !== 'available' && (
-                    <div style={styles.statusBannerError}>
-                        <span>{historyError}</span>
-                        <button style={styles.linkBtn} onClick={() => handleLoadReleases()}>重试</button>
+                    <div style={{ ...styles.statusBannerError, flexDirection: 'column', alignItems: 'stretch', gap: 4 }}>
+                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                            <span>{historyError}</span>
+                            <button style={styles.linkBtn} onClick={() => handleLoadReleases()}>重试</button>
+                        </div>
+                        {historyErrorDetail && historyErrorDetail !== historyError && (
+                            <div style={{ fontSize: 11, color: 'var(--text-muted)', fontFamily: 'var(--font-mono, monospace)', wordBreak: 'break-all', userSelect: 'text' }}>
+                                详情：{historyErrorDetail}
+                            </div>
+                        )}
                     </div>
                 )}
                 {historyState === 'loaded' && releaseHistory.length === 0 && (

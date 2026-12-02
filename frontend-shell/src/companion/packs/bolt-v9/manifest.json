@@ -1,0 +1,323 @@
+{
+  "contractVersion": 3,
+  "id": "bolt-v9",
+  "speciesId": "bolt",
+  "style": "chibi-webp",
+  "frameSize": 280,
+  "colorMode": "animated-webp",
+  "staticAsset": "bolt-static",
+  "stageScale": {
+    "child": 0.78,
+    "growing": 0.89,
+    "adult": 1
+  },
+  "sceneBounds": {
+    "left": 23,
+    "top": 9,
+    "right": 255,
+    "bottom": 271
+  },
+  "assets": {
+    "bolt-static": {
+      "path": "bolt-static.webp",
+      "role": "character",
+      "width": 280,
+      "height": 280
+    },
+    "bolt-idle": {
+      "path": "bolt-idle.webp",
+      "role": "character",
+      "width": 280,
+      "height": 280
+    },
+    "bolt-thinking": {
+      "path": "bolt-thinking.webp",
+      "role": "character",
+      "width": 280,
+      "height": 280
+    },
+    "bolt-happy": {
+      "path": "bolt-happy.webp",
+      "role": "character",
+      "width": 280,
+      "height": 280
+    },
+    "bolt-sleep": {
+      "path": "bolt-sleep.webp",
+      "role": "character",
+      "width": 280,
+      "height": 280
+    },
+    "bolt-walk": {
+      "path": "bolt-walk.webp",
+      "role": "character",
+      "width": 280,
+      "height": 280
+    }
+  },
+  "stages": {
+    "child": {
+      "idle": {
+        "frames": [
+          "bolt-idle"
+        ],
+        "fps": 15,
+        "loop": true,
+        "sequence": [
+          {
+            "frame": 0,
+            "durationMs": 7906
+          }
+        ],
+        "anchor": {
+          "x": 140,
+          "y": 271
+        }
+      },
+      "happy": {
+        "frames": [
+          "bolt-happy"
+        ],
+        "fps": 15,
+        "loop": false,
+        "sequence": [
+          {
+            "frame": 0,
+            "durationMs": 3800
+          }
+        ],
+        "anchor": {
+          "x": 140,
+          "y": 271
+        }
+      },
+      "greet": {
+        "frames": [
+          "bolt-happy"
+        ],
+        "fps": 15,
+        "loop": false,
+        "sequence": [
+          {
+            "frame": 0,
+            "durationMs": 3200
+          }
+        ],
+        "anchor": {
+          "x": 140,
+          "y": 271
+        }
+      },
+      "sleep": {
+        "frames": [
+          "bolt-sleep"
+        ],
+        "fps": 15,
+        "loop": true,
+        "sequence": [
+          {
+            "frame": 0,
+            "durationMs": 7906
+          }
+        ],
+        "anchor": {
+          "x": 140,
+          "y": 271
+        }
+      }
+    },
+    "growing": {
+      "idle": {
+        "frames": [
+          "bolt-idle"
+        ],
+        "fps": 15,
+        "loop": true,
+        "sequence": [
+          {
+            "frame": 0,
+            "durationMs": 7906
+          }
+        ],
+        "anchor": {
+          "x": 140,
+          "y": 271
+        }
+      },
+      "happy": {
+        "frames": [
+          "bolt-happy"
+        ],
+        "fps": 15,
+        "loop": false,
+        "sequence": [
+          {
+            "frame": 0,
+            "durationMs": 3800
+          }
+        ],
+        "anchor": {
+          "x": 140,
+          "y": 271
+        }
+      },
+      "greet": {
+        "frames": [
+          "bolt-happy"
+        ],
+        "fps": 15,
+        "loop": false,
+        "sequence": [
+          {
+            "frame": 0,
+            "durationMs": 3200
+          }
+        ],
+        "anchor": {
+          "x": 140,
+          "y": 271
+        }
+      },
+      "sleep": {
+        "frames": [
+          "bolt-sleep"
+        ],
+        "fps": 15,
+        "loop": true,
+        "sequence": [
+          {
+            "frame": 0,
+            "durationMs": 7906
+          }
+        ],
+        "anchor": {
+          "x": 140,
+          "y": 271
+        }
+      }
+    },
+    "adult": {
+      "idle": {
+        "frames": [
+          "bolt-idle"
+        ],
+        "fps": 15,
+        "loop": true,
+        "sequence": [
+          {
+            "frame": 0,
+            "durationMs": 7906
+          }
+        ],
+        "anchor": {
+          "x": 140,
+          "y": 271
+        }
+      },
+      "happy": {
+        "frames": [
+          "bolt-happy"
+        ],
+        "fps": 15,
+        "loop": false,
+        "sequence": [
+          {
+            "frame": 0,
+            "durationMs": 3800
+          }
+        ],
+        "anchor": {
+          "x": 140,
+          "y": 271
+        }
+      },
+      "greet": {
+        "frames": [
+          "bolt-happy"
+        ],
+        "fps": 15,
+        "loop": false,
+        "sequence": [
+          {
+            "frame": 0,
+            "durationMs": 3200
+          }
+        ],
+        "anchor": {
+          "x": 140,
+          "y": 271
+        }
+      },
+      "sleep": {
+        "frames": [
+          "bolt-sleep"
+        ],
+        "fps": 15,
+        "loop": true,
+        "sequence": [
+          {
+            "frame": 0,
+            "durationMs": 7906
+          }
+        ],
+        "anchor": {
+          "x": 140,
+          "y": 271
+        }
+      }
+    }
+  },
+  "ambient": {
+    "look": {
+      "frames": [
+        "bolt-thinking"
+      ],
+      "fps": 15,
+      "loop": false,
+      "sequence": [
+        {
+          "frame": 0,
+          "durationMs": 4800
+        }
+      ],
+      "anchor": {
+        "x": 140,
+        "y": 271
+      }
+    },
+    "stretch": {
+      "frames": [
+        "bolt-happy"
+      ],
+      "fps": 15,
+      "loop": false,
+      "sequence": [
+        {
+          "frame": 0,
+          "durationMs": 3600
+        }
+      ],
+      "anchor": {
+        "x": 140,
+        "y": 271
+      }
+    },
+    "walk": {
+      "frames": [
+        "bolt-walk"
+      ],
+      "fps": 15,
+      "loop": true,
+      "sequence": [
+        {
+          "frame": 0,
+          "durationMs": 7906
+        }
+      ],
+      "anchor": {
+        "x": 140,
+        "y": 271
+      }
+    }
+  }
+}

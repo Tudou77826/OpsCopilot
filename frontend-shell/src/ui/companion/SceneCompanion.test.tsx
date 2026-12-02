@@ -3,6 +3,29 @@ import {act,cleanup,render,screen} from '@testing-library/react';
 import {afterEach,beforeEach,expect,it,vi} from 'vitest';
 import type {CompanionAction} from '../../companion/content';
 import {SceneCompanion} from './SceneCompanion';
+vi.mock('../../companion/assets', async () => {
+ const actual = await vi.importActual<typeof import('../../companion/assets')>('../../companion/assets');
+ const {default: mossV5Manifest} = await import('../../companion/packs/moss-v5/manifest.json');
+ const walkFrames = Array.from({length: 16}, (_, i) => `moss-walk-${i}`);
+ const phase = (frames: string[], loop: boolean) => ({frames, fps: 8, loop, anchor: {x: 128, y: 240}, sequence: frames.map((_, f) => ({frame: f, durationMs: 125}))});
+ const v2Moss = {
+  ...mossV5Manifest,
+  ambient: {...mossV5Manifest.ambient, walk: phase(walkFrames, true)},
+  locomotion: {
+   stride: 56,
+   contacts: [0, 8],
+   stopByContact: {'8': phase(['moss-walk-8', 'moss-idle-0'], false)},
+   phases: {
+    stand: phase(['moss-idle-0'], true),
+    turnOut: phase(['moss-idle-0', 'moss-walk-0'], false),
+    walkStart: phase(['moss-walk-0', 'moss-walk-1'], false),
+    walkStop: phase(['moss-walk-0', 'moss-idle-0'], false),
+    turnIn: phase(['moss-idle-0', 'moss-idle-1'], false),
+   },
+  },
+ };
+ return {...actual, packForSpecies: (species?: string) => species === 'moss' ? v2Moss : actual.packForSpecies(species)};
+});
 let sprite:{action:CompanionAction;startedAt?:number|null;stopContact?:number;onReady?():void;onComplete?():void;onFrame?(frame:number,finished?:boolean):void};
 vi.mock('./PixelSprite',()=>({PixelSprite:(props:typeof sprite)=>{sprite=props;return <img alt="pet" data-action={props.action}/>;}}));
 let animation:{cancel:ReturnType<typeof vi.fn>;startTime?:number};

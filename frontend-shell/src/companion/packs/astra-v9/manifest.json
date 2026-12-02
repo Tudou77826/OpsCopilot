@@ -1,0 +1,323 @@
+{
+  "contractVersion": 3,
+  "id": "astra-v9",
+  "speciesId": "astra",
+  "style": "chibi-webp",
+  "frameSize": 280,
+  "colorMode": "animated-webp",
+  "staticAsset": "astra-static",
+  "stageScale": {
+    "child": 0.78,
+    "growing": 0.89,
+    "adult": 1
+  },
+  "sceneBounds": {
+    "left": 9,
+    "top": 19,
+    "right": 271,
+    "bottom": 261
+  },
+  "assets": {
+    "astra-static": {
+      "path": "astra-static.webp",
+      "role": "character",
+      "width": 280,
+      "height": 280
+    },
+    "astra-idle": {
+      "path": "astra-idle.webp",
+      "role": "character",
+      "width": 280,
+      "height": 280
+    },
+    "astra-thinking": {
+      "path": "astra-thinking.webp",
+      "role": "character",
+      "width": 280,
+      "height": 280
+    },
+    "astra-happy": {
+      "path": "astra-happy.webp",
+      "role": "character",
+      "width": 280,
+      "height": 280
+    },
+    "astra-sleep": {
+      "path": "astra-sleep.webp",
+      "role": "character",
+      "width": 280,
+      "height": 280
+    },
+    "astra-walk": {
+      "path": "astra-walk.webp",
+      "role": "character",
+      "width": 280,
+      "height": 280
+    }
+  },
+  "stages": {
+    "child": {
+      "idle": {
+        "frames": [
+          "astra-idle"
+        ],
+        "fps": 15,
+        "loop": true,
+        "sequence": [
+          {
+            "frame": 0,
+            "durationMs": 7906
+          }
+        ],
+        "anchor": {
+          "x": 140,
+          "y": 261
+        }
+      },
+      "happy": {
+        "frames": [
+          "astra-happy"
+        ],
+        "fps": 15,
+        "loop": false,
+        "sequence": [
+          {
+            "frame": 0,
+            "durationMs": 3800
+          }
+        ],
+        "anchor": {
+          "x": 140,
+          "y": 261
+        }
+      },
+      "greet": {
+        "frames": [
+          "astra-happy"
+        ],
+        "fps": 15,
+        "loop": false,
+        "sequence": [
+          {
+            "frame": 0,
+            "durationMs": 3200
+          }
+        ],
+        "anchor": {
+          "x": 140,
+          "y": 261
+        }
+      },
+      "sleep": {
+        "frames": [
+          "astra-sleep"
+        ],
+        "fps": 15,
+        "loop": true,
+        "sequence": [
+          {
+            "frame": 0,
+            "durationMs": 7906
+          }
+        ],
+        "anchor": {
+          "x": 140,
+          "y": 261
+        }
+      }
+    },
+    "growing": {
+      "idle": {
+        "frames": [
+          "astra-idle"
+        ],
+        "fps": 15,
+        "loop": true,
+        "sequence": [
+          {
+            "frame": 0,
+            "durationMs": 7906
+          }
+        ],
+        "anchor": {
+          "x": 140,
+          "y": 261
+        }
+      },
+      "happy": {
+        "frames": [
+          "astra-happy"
+        ],
+        "fps": 15,
+        "loop": false,
+        "sequence": [
+          {
+            "frame": 0,
+            "durationMs": 3800
+          }
+        ],
+        "anchor": {
+          "x": 140,
+          "y": 261
+        }
+      },
+      "greet": {
+        "frames": [
+          "astra-happy"
+        ],
+        "fps": 15,
+        "loop": false,
+        "sequence": [
+          {
+            "frame": 0,
+            "durationMs": 3200
+          }
+        ],
+        "anchor": {
+          "x": 140,
+          "y": 261
+        }
+      },
+      "sleep": {
+        "frames": [
+          "astra-sleep"
+        ],
+        "fps": 15,
+        "loop": true,
+        "sequence": [
+          {
+            "frame": 0,
+            "durationMs": 7906
+          }
+        ],
+        "anchor": {
+          "x": 140,
+          "y": 261
+        }
+      }
+    },
+    "adult": {
+      "idle": {
+        "frames": [
+          "astra-idle"
+        ],
+        "fps": 15,
+        "loop": true,
+        "sequence": [
+          {
+            "frame": 0,
+            "durationMs": 7906
+          }
+        ],
+        "anchor": {
+          "x": 140,
+          "y": 261
+        }
+      },
+      "happy": {
+        "frames": [
+          "astra-happy"
+        ],
+        "fps": 15,
+        "loop": false,
+        "sequence": [
+          {
+            "frame": 0,
+            "durationMs": 3800
+          }
+        ],
+        "anchor": {
+          "x": 140,
+          "y": 261
+        }
+      },
+      "greet": {
+        "frames": [
+          "astra-happy"
+        ],
+        "fps": 15,
+        "loop": false,
+        "sequence": [
+          {
+            "frame": 0,
+            "durationMs": 3200
+          }
+        ],
+        "anchor": {
+          "x": 140,
+          "y": 261
+        }
+      },
+      "sleep": {
+        "frames": [
+          "astra-sleep"
+        ],
+        "fps": 15,
+        "loop": true,
+        "sequence": [
+          {
+            "frame": 0,
+            "durationMs": 7906
+          }
+        ],
+        "anchor": {
+          "x": 140,
+          "y": 261
+        }
+      }
+    }
+  },
+  "ambient": {
+    "look": {
+      "frames": [
+        "astra-thinking"
+      ],
+      "fps": 15,
+      "loop": false,
+      "sequence": [
+        {
+          "frame": 0,
+          "durationMs": 4800
+        }
+      ],
+      "anchor": {
+        "x": 140,
+        "y": 261
+      }
+    },
+    "stretch": {
+      "frames": [
+        "astra-happy"
+      ],
+      "fps": 15,
+      "loop": false,
+      "sequence": [
+        {
+          "frame": 0,
+          "durationMs": 3600
+        }
+      ],
+      "anchor": {
+        "x": 140,
+        "y": 261
+      }
+    },
+    "walk": {
+      "frames": [
+        "astra-walk"
+      ],
+      "fps": 15,
+      "loop": true,
+      "sequence": [
+        {
+          "frame": 0,
+          "durationMs": 7906
+        }
+      ],
+      "anchor": {
+        "x": 140,
+        "y": 261
+      }
+    }
+  }
+}

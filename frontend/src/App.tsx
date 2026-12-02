@@ -17,6 +17,8 @@ import Sidebar from './components/Sidebar/Sidebar';
 import SettingsModal from './components/SettingsModal/SettingsModal';
 import { wailsCompanionHost } from './shell-adapter/wailsCompanionHost';
 import { wailsSocialHost } from './shell-adapter/wailsSocialHost';
+import { FloatingCompanion } from '../../frontend-shell/src/ui/companion/FloatingCompanion';
+import { emitCompanionSignal } from '../../frontend-shell/src/companion/signals';
 import ConfirmCloseModal from './components/ConfirmCloseModal/ConfirmCloseModal';
 import CommandQueryOverlay from './components/CommandQueryOverlay/CommandQueryOverlay';
 import { useCommandQuery } from '../../frontend-shell/src/ui/product/useCommandQuery';
@@ -75,6 +77,13 @@ function App() {
     const workspaceKindRef = useRef(workspaceKind); workspaceKindRef.current = workspaceKind;
     const [settingsInitialTab, setSettingsInitialTab] = useState<'llm' | 'servicecenter' | 'achievements' | 'experimental'>('llm');
     const [companionEnabled, setCompanionEnabled] = useState(false);
+    const [companionDocked, setCompanionDocked] = useState<boolean>(() => {
+        try { return localStorage.getItem('opscopilot.companion.docked.v1') === 'true'; } catch { return false; }
+    });
+    useEffect(() => {
+        try { localStorage.setItem('opscopilot.companion.docked.v1', String(companionDocked)); } catch { /* ignore */ }
+    }, [companionDocked]);
+    const prevTerminalStatusRef = useRef<Map<string, SessionStatus>>(new Map());
     const toast = useToast();
     const [status, setStatus] = useState("就绪");
     const [isSmartModalOpen, setIsSmartModalOpen] = useState(false);
@@ -82,6 +91,21 @@ function App() {
         tab:sidebarTab, setTab:setSidebarTab, quickOpen:isQuickCommandOpen, setQuickOpen:setIsQuickCommandOpen, toggleSidebar } = useProductNavigation({sidebarOpen:false,quickOpen:false});
     const [terminals, setTerminals] = useState<TerminalSession[]>([]);
     const [activeTerminalId, setActiveTerminalId] = useState<string | null>(null);
+    useEffect(() => {
+        if (!companionEnabled) return;
+        const prev = prevTerminalStatusRef.current;
+        const next = new Map<string, SessionStatus>();
+        for (const term of terminals) {
+            next.set(term.id, term.status);
+            const before = prev.get(term.id);
+            if (before !== SessionStatus.CONNECTED && term.status === SessionStatus.CONNECTED) {
+                emitCompanionSignal({ type: 'happy', text: `已连上 ${term.title || '服务器'}，随时待命！` });
+            } else if (before === SessionStatus.CONNECTED && term.status === SessionStatus.DISCONNECTED) {
+                emitCompanionSignal({ type: 'alert', text: `已断开 ${term.title || '连接'}` });
+            }
+        }
+        prevTerminalStatusRef.current = next;
+    }, [terminals, companionEnabled]);
     const [workspaceController, setWorkspaceController] = useState<TerminalWorkspaceController>();
     const [workspaceClient,setWorkspaceClient]=useState('');
     const assistantDatabase=useAssistantDatabaseWorkspaces(workspaceClient,workspaceController);
@@ -813,7 +837,7 @@ function App() {
                     knowledgeTarget={knowledgeTarget}
                     onTroubleshootingChange={setTroubleshootingState}
                 />}
-            navigation={<ProductNavigation onOpenDatabase={() => { setDatabaseRequest(v => v + 1); setIsSidebarOpen(false); }} databaseSelected={workspaceKind === 'database'} companionHost={wailsCompanionHost} companionEnabled={companionEnabled} isSidebarOpen={isSidebarOpen} sidebarTab={sidebarTab} toggleSidebar={toggleSidebar} isQuickCommandOpen={isQuickCommandOpen} onToggleQuickCommands={() => setIsQuickCommandOpen(!isQuickCommandOpen)} troubleshootingActive={troubleshootingState.active} troubleshootingTopic={troubleshootingState.topic} />}
+            navigation={<ProductNavigation onOpenDatabase={() => { setDatabaseRequest(v => v + 1); setIsSidebarOpen(false); }} databaseSelected={workspaceKind === 'database'} companionHost={wailsCompanionHost} companionEnabled={companionEnabled} companionFloating={companionEnabled && !companionDocked} companionDocked={companionEnabled && companionDocked} onSummonCompanion={() => setCompanionDocked(false)} isSidebarOpen={isSidebarOpen} sidebarTab={sidebarTab} toggleSidebar={toggleSidebar} isQuickCommandOpen={isQuickCommandOpen} onToggleQuickCommands={() => setIsQuickCommandOpen(!isQuickCommandOpen)} troubleshootingActive={troubleshootingState.active} troubleshootingTopic={troubleshootingState.topic} />}
             footer={<BottomBar onOpenServiceSettings={() => {
                 setSettingsInitialTab('servicecenter');
                 setIsSettingsOpen(true);
@@ -832,6 +856,20 @@ function App() {
             />
 
             <StartupConsent />
+            <FloatingCompanion
+                host={wailsCompanionHost}
+                enabled={companionEnabled}
+                docked={companionDocked}
+                onDockedChange={setCompanionDocked}
+                onOpenChat={() => {
+                    setSidebarTab('chat');
+                    setIsSidebarOpen(true);
+                }}
+                onManage={() => {
+                    setSettingsInitialTab(companionEnabled ? 'achievements' : 'experimental');
+                    setIsSettingsOpen(true);
+                }}
+            />
             <SettingsModal
                 isOpen={isSettingsOpen}
                 initialTab={settingsInitialTab}

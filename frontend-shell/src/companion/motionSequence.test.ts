@@ -12,8 +12,9 @@ it('fits only whole native strides at the displayed scale and never crosses a bo
  }
  expect(planSteps(0,1,-1,1,24,256,1)).toEqual({repetitions:0,destination:0});
 });
-it('can take a complete stride from the center of the actual 420px child scene for every species',()=>{
+it('can take a complete stride from the center of the actual 420px child scene for every walking species',()=>{
  for(const {pack} of Object.values(rosterPacks)){
+  if(pack.contractVersion===3)continue;
   if(pack.contractVersion!==2||!pack.locomotion)throw new Error('missing locomotion');
   const scale=companionDisplayScale(pack,'child'),range=roamingRange(420,320,scale);
   expect(planSteps(0,1,range.min,range.max,pack.locomotion.stride,320,scale).repetitions).toBeGreaterThan(0);

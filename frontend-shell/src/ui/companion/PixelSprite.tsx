@@ -5,8 +5,8 @@ import type { CompanionPalette, CompanionStage, MedalKind, Medal } from '../../c
 import './companion.css';
 import { medalImages } from '../../companion/medals/v2/catalog';
 
-export function PixelSprite({ species = 'lumen', stage = 'child', palette = 'mint', action = 'idle', scale = 3, name = '微光', animate = true, onComplete, onReady, onFrame, startedAt, repetitions, entryFrame, stopContact, mirror = false }: {
-  species?: string; stage?: CompanionStage; palette?: CompanionPalette; action?: CompanionAction; scale?: 1 | 2 | 3; name?: string; animate?: boolean;
+export function PixelSprite({ species = 'lumen', stage = 'child', palette = 'mint', action = 'idle', scale = 3, displayScale, name = '微光', animate = true, onComplete, onReady, onFrame, startedAt, repetitions, entryFrame, stopContact, mirror = false }: {
+  species?: string; stage?: CompanionStage; palette?: CompanionPalette; action?: CompanionAction; scale?: 1 | 2 | 3; displayScale?: number; name?: string; animate?: boolean;
   onComplete?: () => void; onReady?: () => void; onFrame?: (frame: number, finished?: boolean) => void;
   /** null prepares the clip; a shared epoch starts pose playback and spatial motion. */
   startedAt?: number | null; repetitions?: number; entryFrame?: string; stopContact?: number; mirror?: boolean;
@@ -18,7 +18,8 @@ export function PixelSprite({ species = 'lumen', stage = 'child', palette = 'min
   const [frame,setFrame] = useState(0);
   const [motion,setMotion] = useState<'running'|'paused'|'reduced'>(()=>window.matchMedia('(prefers-reduced-motion: reduce)').matches?'reduced':animate&&!document.hidden?'running':'paused');
   const fallback = clip.staticFrame ?? 0;
-  const required = motion==='running' ? clip.frames : [clip.frames[fallback]];
+  const staticId = pack.contractVersion === 3 ? pack.staticAsset : clip.frames[fallback];
+  const required = motion==='running' ? clip.frames : [staticId];
   const requiredKey = required.join(',');
   const imageRef=useRef<HTMLImageElement>(null),callbacks=useRef({onComplete,onReady,onFrame}),lastSource=useRef<string>();
   useEffect(()=>{callbacks.current={onComplete,onReady,onFrame};},[onComplete,onReady,onFrame]);
@@ -48,21 +49,21 @@ export function PixelSprite({ species = 'lumen', stage = 'child', palette = 'min
       const step=playbackStep(clip,performance.now()-start,repetitions);
       setFrame(step.frame);callbacks.current.onFrame?.(step.frame,step.waitMs===undefined);
       if(step.waitMs===undefined)callbacks.current.onComplete?.();
-      else if(clip.frames.length>1)timer=setTimeout(advance,step.waitMs);
+      else if(clip.frames.length>1||clip.loop===false)timer=setTimeout(advance,step.waitMs);
     };
     advance();return()=>clearTimeout(timer);
   },[ready,motion,clip,key,startedAt,repetitions]);
   const shownFrame=motion==='running'?Math.min(frame,clip.frames.length-1):fallback;
-  const id=clip.frames[shownFrame],native=pack.assets[clip.frames[0]];
-  const source=ready?images!.urls[id]:lastSource.current??assetUrl(clip.frames[0]);
+  const id=motion==='running'?clip.frames[shownFrame]:staticId,native=pack.assets[clip.frames[0]];
+  const source=ready?images!.urls[id]:lastSource.current??assetUrl(id);
   if(ready)lastSource.current=source;
-  const stageScale=companionDisplayScale(pack,stage);
+  const stageScale = displayScale ?? companionDisplayScale(pack, stage);
   const frontEndpoint=action==='turnOut'&&shownFrame===0||action==='turnIn'&&shownFrame===clip.frames.length-1;
   const flipped=mirror&&!frontEndpoint;
   return failed?<span role="status">伙伴图像暂不可用</span>:<img ref={imageRef} className="oc-pixel-sprite" src={source} width={64*scale} height={64*scale}
     style={{transformOrigin:String(clip.anchor.x/native.width*100)+'% '+String(clip.anchor.y/native.height*100)+'%',transform:'scale('+stageScale+')'+(flipped?' scaleX(-1)':'')}}
     alt={name} data-species={species} data-stage={stage} data-palette={palette} data-action={action} data-frame={shownFrame}
-    data-motion={ready?motion:'paused'} data-ready={ready} onError={()=>setFailed(true)}/>;
+    data-pack-style={pack.style} data-motion={ready?motion:'paused'} data-ready={ready} onError={()=>setFailed(true)}/>;
 }
 export function PixelMedal({ kind, tier = 'locked', small = false }: { kind: MedalKind; tier?: Medal['tier'] | 'locked'; small?: boolean }) {
   return <img className="oc-pixel-medal" data-tier={tier} src={medalImages['medal-'+kind+'-'+tier]} width={small?32:64} height={small?32:64} alt="" aria-hidden="true" decoding="async"/>;

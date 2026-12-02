@@ -29,12 +29,13 @@ export interface CompanionClip {
 interface ContentPackBase {
   id: string;
   speciesId: string;
-  style: 'pixel';
+  style: 'pixel' | 'chibi-webp';
   assets: Record<string, PixelAsset>;
   stages: Record<CompanionStage, Record<CompanionBaseAction, CompanionClip>>;
 }
 export interface PixelContentPack extends ContentPackBase {
   contractVersion: 1;
+  style: 'pixel';
   palette: string[];
   /** Target colors at the same indexes as the base palette; recoloring keeps
    * geometry and frame timing intact. Assets use the base palette only. */
@@ -44,6 +45,7 @@ export interface PixelContentPack extends ContentPackBase {
 /** Preserve the AI source's colors and soft alpha; no indexed-color reduction. */
 export interface DetailedContentPack extends ContentPackBase {
   contractVersion: 2;
+  style: 'pixel';
   frameSize: 256;
   colorMode: 'rgba';
   paletteHues: Record<CompanionPalette, number | null>;
@@ -63,18 +65,31 @@ export interface DetailedContentPack extends ContentPackBase {
     phases: Record<CompanionTransitionAction, CompanionClip>;
   };
 }
-export type CompanionContentPack = PixelContentPack | DetailedContentPack;
+
+/** Single-file transparent animated WebP clips (e.g. from green-screen video extraction). */
+export interface AnimatedWebpContentPack extends ContentPackBase {
+  contractVersion: 3;
+  style: 'chibi-webp';
+  frameSize: number;
+  colorMode: 'animated-webp';
+  /** Lightweight static frame for avatars and prefers-reduced-motion. */
+  staticAsset: string;
+  stageScale?: Record<CompanionStage, number>;
+  sceneBounds?: { left: number; top: number; right: number; bottom: number };
+  ambient?: Record<CompanionAmbientAction, CompanionClip>;
+}
+export type CompanionContentPack = PixelContentPack | DetailedContentPack | AnimatedWebpContentPack;
 
 /** Presentation and travel use the same scale; native artwork stays unchanged. */
 export const COMPANION_DISPLAY_SCALE = 0.7;
 export function companionDisplayScale(pack: CompanionContentPack, stage: CompanionStage): number {
-  return COMPANION_DISPLAY_SCALE * (pack.contractVersion === 2 ? pack.stageScale?.[stage] ?? 1 : 1);
+  return COMPANION_DISPLAY_SCALE * (pack.contractVersion === 2 || pack.contractVersion === 3 ? pack.stageScale?.[stage] ?? 1 : 1);
 }
 
 export function companionClip(pack: CompanionContentPack, stage: CompanionStage, action: CompanionAction, stopContact?: number): CompanionClip {
   if(action==='walkStop'&&stopContact!==undefined&&pack.contractVersion===2&&pack.locomotion?.stopByContact?.[stopContact])return pack.locomotion.stopByContact[stopContact];
   if(action==='stand'||action==='turnOut'||action==='walkStart'||action==='walkStop'||action==='turnIn') return (pack.contractVersion===2?pack.locomotion?.phases[action]:undefined)??pack.stages[stage].idle;
-  if (action === 'look' || action === 'stretch' || action === 'walk') return (pack.contractVersion === 2 ? pack.ambient?.[action] : undefined) ?? pack.stages[stage].idle;
+  if (action === 'look' || action === 'stretch' || action === 'walk') return (pack.contractVersion === 2 || pack.contractVersion === 3 ? pack.ambient?.[action] : undefined) ?? pack.stages[stage].idle;
   return pack.stages[stage][action];
 }
 
@@ -92,14 +107,14 @@ export function playbackStep(clip: CompanionClip, elapsedMs: number, repetitions
  * Scene fitting must not mistake the sprite's transparent canvas for its body. */
 export function visibleFrameHeightRatio(pack: CompanionContentPack, stage: CompanionStage): number {
   const clip=pack.stages[stage].idle, height=pack.assets[clip.frames[0]].height;
-  const bounds=pack.contractVersion===2 ? pack.sceneBounds : undefined;
+  const bounds=pack.contractVersion===2 || pack.contractVersion===3 ? pack.sceneBounds : undefined;
   return (bounds ? bounds.bottom-bounds.top : height-12)*companionDisplayScale(pack,stage)/height;
 }
 
 /** Symmetric radius around the shared anchor keeps every pose inside its lane. */
 export function visibleFrameWidthRatio(pack: CompanionContentPack, stage: CompanionStage): number {
   const clip=pack.stages[stage].idle, width=pack.assets[clip.frames[0]].width;
-  const bounds=pack.contractVersion===2 ? pack.sceneBounds : undefined;
+  const bounds=pack.contractVersion===2 || pack.contractVersion===3 ? pack.sceneBounds : undefined;
   return bounds ? 2*Math.max(clip.anchor.x-bounds.left,bounds.right-clip.anchor.x)/width : 1;
 }
 

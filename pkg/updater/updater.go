@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -53,6 +54,13 @@ func newHTTPClient(timeout time.Duration) *http.Client {
 		},
 		Transport: &http.Transport{
 			Proxy: systemProxyFunc,
+			DialContext: (&net.Dialer{
+				Timeout:   4 * time.Second,
+				KeepAlive: 30 * time.Second,
+			}).DialContext,
+			TLSHandshakeTimeout:   4 * time.Second,
+			ResponseHeaderTimeout: 6 * time.Second,
+			ForceAttemptHTTP2:     true,
 		},
 	}
 }

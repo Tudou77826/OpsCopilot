@@ -1,0 +1,323 @@
+{
+  "contractVersion": 3,
+  "id": "sage-v9",
+  "speciesId": "sage",
+  "style": "chibi-webp",
+  "frameSize": 280,
+  "colorMode": "animated-webp",
+  "staticAsset": "sage-static",
+  "stageScale": {
+    "child": 0.78,
+    "growing": 0.89,
+    "adult": 1
+  },
+  "sceneBounds": {
+    "left": 0,
+    "top": 11,
+    "right": 279,
+    "bottom": 266
+  },
+  "assets": {
+    "sage-static": {
+      "path": "sage-static.webp",
+      "role": "character",
+      "width": 280,
+      "height": 280
+    },
+    "sage-idle": {
+      "path": "sage-idle.webp",
+      "role": "character",
+      "width": 280,
+      "height": 280
+    },
+    "sage-thinking": {
+      "path": "sage-thinking.webp",
+      "role": "character",
+      "width": 280,
+      "height": 280
+    },
+    "sage-happy": {
+      "path": "sage-happy.webp",
+      "role": "character",
+      "width": 280,
+      "height": 280
+    },
+    "sage-sleep": {
+      "path": "sage-sleep.webp",
+      "role": "character",
+      "width": 280,
+      "height": 280
+    },
+    "sage-walk": {
+      "path": "sage-walk.webp",
+      "role": "character",
+      "width": 280,
+      "height": 280
+    }
+  },
+  "stages": {
+    "child": {
+      "idle": {
+        "frames": [
+          "sage-idle"
+        ],
+        "fps": 15,
+        "loop": true,
+        "sequence": [
+          {
+            "frame": 0,
+            "durationMs": 7906
+          }
+        ],
+        "anchor": {
+          "x": 140,
+          "y": 266
+        }
+      },
+      "happy": {
+        "frames": [
+          "sage-happy"
+        ],
+        "fps": 15,
+        "loop": false,
+        "sequence": [
+          {
+            "frame": 0,
+            "durationMs": 3800
+          }
+        ],
+        "anchor": {
+          "x": 140,
+          "y": 266
+        }
+      },
+      "greet": {
+        "frames": [
+          "sage-happy"
+        ],
+        "fps": 15,
+        "loop": false,
+        "sequence": [
+          {
+            "frame": 0,
+            "durationMs": 3200
+          }
+        ],
+        "anchor": {
+          "x": 140,
+          "y": 266
+        }
+      },
+      "sleep": {
+        "frames": [
+          "sage-sleep"
+        ],
+        "fps": 15,
+        "loop": true,
+        "sequence": [
+          {
+            "frame": 0,
+            "durationMs": 7906
+          }
+        ],
+        "anchor": {
+          "x": 140,
+          "y": 266
+        }
+      }
+    },
+    "growing": {
+      "idle": {
+        "frames": [
+          "sage-idle"
+        ],
+        "fps": 15,
+        "loop": true,
+        "sequence": [
+          {
+            "frame": 0,
+            "durationMs": 7906
+          }
+        ],
+        "anchor": {
+          "x": 140,
+          "y": 266
+        }
+      },
+      "happy": {
+        "frames": [
+          "sage-happy"
+        ],
+        "fps": 15,
+        "loop": false,
+        "sequence": [
+          {
+            "frame": 0,
+            "durationMs": 3800
+          }
+        ],
+        "anchor": {
+          "x": 140,
+          "y": 266
+        }
+      },
+      "greet": {
+        "frames": [
+          "sage-happy"
+        ],
+        "fps": 15,
+        "loop": false,
+        "sequence": [
+          {
+            "frame": 0,
+            "durationMs": 3200
+          }
+        ],
+        "anchor": {
+          "x": 140,
+          "y": 266
+        }
+      },
+      "sleep": {
+        "frames": [
+          "sage-sleep"
+        ],
+        "fps": 15,
+        "loop": true,
+        "sequence": [
+          {
+            "frame": 0,
+            "durationMs": 7906
+          }
+        ],
+        "anchor": {
+          "x": 140,
+          "y": 266
+        }
+      }
+    },
+    "adult": {
+      "idle": {
+        "frames": [
+          "sage-idle"
+        ],
+        "fps": 15,
+        "loop": true,
+        "sequence": [
+          {
+            "frame": 0,
+            "durationMs": 7906
+          }
+        ],
+        "anchor": {
+          "x": 140,
+          "y": 266
+        }
+      },
+      "happy": {
+        "frames": [
+          "sage-happy"
+        ],
+        "fps": 15,
+        "loop": false,
+        "sequence": [
+          {
+            "frame": 0,
+            "durationMs": 3800
+          }
+        ],
+        "anchor": {
+          "x": 140,
+          "y": 266
+        }
+      },
+      "greet": {
+        "frames": [
+          "sage-happy"
+        ],
+        "fps": 15,
+        "loop": false,
+        "sequence": [
+          {
+            "frame": 0,
+            "durationMs": 3200
+          }
+        ],
+        "anchor": {
+          "x": 140,
+          "y": 266
+        }
+      },
+      "sleep": {
+        "frames": [
+          "sage-sleep"
+        ],
+        "fps": 15,
+        "loop": true,
+        "sequence": [
+          {
+            "frame": 0,
+            "durationMs": 7906
+          }
+        ],
+        "anchor": {
+          "x": 140,
+          "y": 266
+        }
+      }
+    }
+  },
+  "ambient": {
+    "look": {
+      "frames": [
+        "sage-thinking"
+      ],
+      "fps": 15,
+      "loop": false,
+      "sequence": [
+        {
+          "frame": 0,
+          "durationMs": 4800
+        }
+      ],
+      "anchor": {
+        "x": 140,
+        "y": 266
+      }
+    },
+    "stretch": {
+      "frames": [
+        "sage-happy"
+      ],
+      "fps": 15,
+      "loop": false,
+      "sequence": [
+        {
+          "frame": 0,
+          "durationMs": 3600
+        }
+      ],
+      "anchor": {
+        "x": 140,
+        "y": 266
+      }
+    },
+    "walk": {
+      "frames": [
+        "sage-walk"
+      ],
+      "fps": 15,
+      "loop": true,
+      "sequence": [
+        {
+          "frame": 0,
+          "durationMs": 7906
+        }
+      ],
+      "anchor": {
+        "x": 140,
+        "y": 266
+      }
+    }
+  }
+}

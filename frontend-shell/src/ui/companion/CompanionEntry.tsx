@@ -17,21 +17,21 @@ function PersonalIdentity({ host, children }: { host: CompanionHost; children(sn
   return <>{children(snapshot)}</>;
 }
 
-export function CompanionEntry({ host, enabled = false, selected, onOpen, label = '伙伴助手' }: {
-  host?: CompanionHost; enabled?: boolean; selected: boolean; onOpen(): void; label?: string;
+export function CompanionEntry({ host, enabled = false, selected, onOpen, label = '伙伴助手', showAvatar = true }: {
+  host?: CompanionHost; enabled?: boolean; selected: boolean; onOpen(): void; label?: string; showAvatar?: boolean;
 }) {
   const content = (snapshot?: CompanionSnapshot) => enabled && !snapshot?.pet ? <CompanionEgg/> : <CompanionAvatar species={snapshot?.pet?.speciesId} level={snapshot?.level} palette={snapshot?.pet?.paletteId} name={snapshot?.pet?.name ?? '伙伴助手'}/>;
   const entryLabel = enabled ? label : 'AI 助手';
-  return <button type="button" className="oc-companion-entry" title={entryLabel} aria-label={entryLabel} aria-pressed={selected} data-state={enabled ? 'active' : 'quiet'} data-testid="nav-icon-companion" onClick={onOpen}>
-    {enabled ? (host ? <PersonalIdentity host={host}>{content}</PersonalIdentity> : content()) : <TbMessageChatbot aria-hidden="true"/>}
+  return <button type="button" className="oc-companion-entry" title={entryLabel} aria-label={entryLabel} aria-pressed={selected} data-state={enabled && showAvatar ? 'active' : 'quiet'} data-testid="nav-icon-companion" onClick={onOpen}>
+    {enabled && showAvatar ? (host ? <PersonalIdentity host={host}>{content}</PersonalIdentity> : content()) : <TbMessageChatbot aria-hidden="true"/>}
   </button>;
 }
 
-export function CompanionAssistantHeader({ host, socialHost, enabled, visible, onManage, actions }: {
-  host: CompanionHost; socialHost?: SocialHost; enabled: boolean; visible: boolean; onManage(): void; actions?: ReactNode;
+export function CompanionAssistantHeader({ host, socialHost, enabled, visible, onManage, actions, hideShowcase = false }: {
+  host: CompanionHost; socialHost?: SocialHost; enabled: boolean; visible: boolean; onManage(): void; actions?: ReactNode; hideShowcase?: boolean;
 }) {
   const presentation = useCompanionPresentation(enabled, visible);
-  const { expanded } = presentation;
+  const expanded = hideShowcase ? false : presentation.expanded;
   const [action, setAction] = useState<CompanionAction>('idle');
   const timer = useRef<ReturnType<typeof setTimeout>>(), touches = useRef(0);
   useEffect(() => { if (!enabled || !visible || !expanded) { if (timer.current) clearTimeout(timer.current); setAction('idle'); } return () => { if (timer.current) clearTimeout(timer.current); }; }, [enabled, visible, expanded]);
@@ -61,11 +61,19 @@ export function CompanionAssistantHeader({ host, socialHost, enabled, visible, o
     } as CSSProperties}>
       <header className="oc-assistant-companion-toolbar">
         <div className="oc-assistant-companion-identity">
-          <button type="button" className="oc-assistant-companion-toggle" aria-label={expanded ? '收起伙伴展示' : '展开伙伴展示'} aria-describedby={pet ? progressId : undefined} aria-expanded={expanded} aria-controls={bodyId} onClick={presentation.toggle}>
+          <button
+            type="button"
+            className="oc-assistant-companion-toggle"
+            aria-label={hideShowcase ? '打开伙伴档案与奖章' : (expanded ? '收起伙伴展示' : '展开伙伴展示')}
+            aria-describedby={pet ? progressId : undefined}
+            aria-expanded={hideShowcase ? undefined : expanded}
+            aria-controls={hideShowcase ? undefined : bodyId}
+            onClick={hideShowcase ? onManage : presentation.toggle}
+          >
             {!pet ? <CompanionEgg/> : <CompanionAvatar species={pet.speciesId} level={level} palette={pet.paletteId} name={pet.name}/>}
             <strong>{pet?.name ?? '等待相遇'}</strong>
             <small>{pet ? `Lv.${level}` : '尚未开蛋'}</small>
-            <svg className="oc-assistant-companion-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false"><path d={expanded ? 'm6 15 6-6 6 6' : 'm6 9 6 6 6-6'}/></svg>
+            {!hideShowcase && <svg className="oc-assistant-companion-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false"><path d={expanded ? 'm6 15 6-6 6 6' : 'm6 9 6 6 6-6'}/></svg>}
           </button>
           {pet && <span className="oc-assistant-companion-progress" id={progressId} role="tooltip">
             <span>{progressText}</span>

@@ -99,10 +99,11 @@ export function ProductToolbar({ status = '就绪', theme, onNewConnection, onTh
             </div>);
 }
 
-export function ProductNavigation({ isSidebarOpen, sidebarTab, toggleSidebar, isQuickCommandOpen, onToggleQuickCommands, tabs = ['sessions','troubleshoot','chat','knowledge','script'], companionHost, companionEnabled, onOpenCompanion, onOpenDatabase, databaseSelected, troubleshootingActive = false, troubleshootingTopic }: {
+export function ProductNavigation({ isSidebarOpen, sidebarTab, toggleSidebar, isQuickCommandOpen, onToggleQuickCommands, tabs = ['sessions','troubleshoot','chat','knowledge','script'], companionHost, companionEnabled, onOpenCompanion, companionFloating = false, companionDocked = false, onSummonCompanion, onOpenDatabase, databaseSelected, troubleshootingActive = false, troubleshootingTopic }: {
   isSidebarOpen: boolean; sidebarTab: ProductTab; toggleSidebar(tab: ProductTab): void;
   isQuickCommandOpen: boolean; onToggleQuickCommands(): void; tabs?: ProductTab[];
   companionHost?: CompanionHost; companionEnabled?: boolean; onOpenCompanion?(): void;
+  companionFloating?: boolean; companionDocked?: boolean; onSummonCompanion?(): void;
   onOpenDatabase?(): void; databaseSelected?: boolean;
   troubleshootingActive?: boolean; troubleshootingTopic?: string;
 }) {
@@ -182,7 +183,19 @@ export function ProductNavigation({ isSidebarOpen, sidebarTab, toggleSidebar, is
                     )}
                     {onOpenDatabase && <button aria-label="数据库" title="数据库" onClick={onOpenDatabase} style={{ ...styles.navIcon, border: 0, color: databaseSelected ? 'var(--accent)' : 'var(--text-secondary)', background: databaseSelected ? 'var(--bg-elevated)' : 'transparent', borderRight: databaseSelected ? '2px solid var(--accent)' : '2px solid transparent' }}><TbDatabase size={20} /></button>}
                     <div style={{ flex: 1 }} />
-                    {(tabs.includes('chat') || (companionEnabled && onOpenCompanion)) && <CompanionEntry label={tabs.includes('chat') ? '伙伴助手' : '伙伴与奖章'} host={companionHost} enabled={companionEnabled} selected={isSidebarOpen && sidebarTab === 'chat'} onOpen={onOpenCompanion ?? (() => toggleSidebar('chat'))}/>}
+                    {companionEnabled && companionDocked && onSummonCompanion && (
+                        <CompanionEntry label="召出伙伴到桌面" host={companionHost} enabled selected={false} onOpen={onSummonCompanion} />
+                    )}
+                    {(tabs.includes('chat') || (companionEnabled && onOpenCompanion)) && (
+                        <CompanionEntry
+                            label={tabs.includes('chat') ? '伙伴助手' : '伙伴与奖章'}
+                            host={companionHost}
+                            enabled={companionEnabled}
+                            showAvatar={!companionFloating && !companionDocked}
+                            selected={isSidebarOpen && sidebarTab === 'chat'}
+                            onOpen={onOpenCompanion ?? (() => toggleSidebar('chat'))}
+                        />
+                    )}
                     <div
                         style={{
                             ...styles.navIcon,

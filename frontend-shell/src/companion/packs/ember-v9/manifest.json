@@ -1,0 +1,323 @@
+{
+  "contractVersion": 3,
+  "id": "ember-v9",
+  "speciesId": "ember",
+  "style": "chibi-webp",
+  "frameSize": 280,
+  "colorMode": "animated-webp",
+  "staticAsset": "ember-static",
+  "stageScale": {
+    "child": 0.78,
+    "growing": 0.89,
+    "adult": 1
+  },
+  "sceneBounds": {
+    "left": 14,
+    "top": 22,
+    "right": 279,
+    "bottom": 248
+  },
+  "assets": {
+    "ember-static": {
+      "path": "ember-static.webp",
+      "role": "character",
+      "width": 280,
+      "height": 280
+    },
+    "ember-idle": {
+      "path": "ember-idle.webp",
+      "role": "character",
+      "width": 280,
+      "height": 280
+    },
+    "ember-thinking": {
+      "path": "ember-thinking.webp",
+      "role": "character",
+      "width": 280,
+      "height": 280
+    },
+    "ember-happy": {
+      "path": "ember-happy.webp",
+      "role": "character",
+      "width": 280,
+      "height": 280
+    },
+    "ember-sleep": {
+      "path": "ember-sleep.webp",
+      "role": "character",
+      "width": 280,
+      "height": 280
+    },
+    "ember-walk": {
+      "path": "ember-walk.webp",
+      "role": "character",
+      "width": 280,
+      "height": 280
+    }
+  },
+  "stages": {
+    "child": {
+      "idle": {
+        "frames": [
+          "ember-idle"
+        ],
+        "fps": 15,
+        "loop": true,
+        "sequence": [
+          {
+            "frame": 0,
+            "durationMs": 7906
+          }
+        ],
+        "anchor": {
+          "x": 140,
+          "y": 248
+        }
+      },
+      "happy": {
+        "frames": [
+          "ember-happy"
+        ],
+        "fps": 15,
+        "loop": false,
+        "sequence": [
+          {
+            "frame": 0,
+            "durationMs": 3800
+          }
+        ],
+        "anchor": {
+          "x": 140,
+          "y": 248
+        }
+      },
+      "greet": {
+        "frames": [
+          "ember-happy"
+        ],
+        "fps": 15,
+        "loop": false,
+        "sequence": [
+          {
+            "frame": 0,
+            "durationMs": 3200
+          }
+        ],
+        "anchor": {
+          "x": 140,
+          "y": 248
+        }
+      },
+      "sleep": {
+        "frames": [
+          "ember-sleep"
+        ],
+        "fps": 15,
+        "loop": true,
+        "sequence": [
+          {
+            "frame": 0,
+            "durationMs": 7906
+          }
+        ],
+        "anchor": {
+          "x": 140,
+          "y": 248
+        }
+      }
+    },
+    "growing": {
+      "idle": {
+        "frames": [
+          "ember-idle"
+        ],
+        "fps": 15,
+        "loop": true,
+        "sequence": [
+          {
+            "frame": 0,
+            "durationMs": 7906
+          }
+        ],
+        "anchor": {
+          "x": 140,
+          "y": 248
+        }
+      },
+      "happy": {
+        "frames": [
+          "ember-happy"
+        ],
+        "fps": 15,
+        "loop": false,
+        "sequence": [
+          {
+            "frame": 0,
+            "durationMs": 3800
+          }
+        ],
+        "anchor": {
+          "x": 140,
+          "y": 248
+        }
+      },
+      "greet": {
+        "frames": [
+          "ember-happy"
+        ],
+        "fps": 15,
+        "loop": false,
+        "sequence": [
+          {
+            "frame": 0,
+            "durationMs": 3200
+          }
+        ],
+        "anchor": {
+          "x": 140,
+          "y": 248
+        }
+      },
+      "sleep": {
+        "frames": [
+          "ember-sleep"
+        ],
+        "fps": 15,
+        "loop": true,
+        "sequence": [
+          {
+            "frame": 0,
+            "durationMs": 7906
+          }
+        ],
+        "anchor": {
+          "x": 140,
+          "y": 248
+        }
+      }
+    },
+    "adult": {
+      "idle": {
+        "frames": [
+          "ember-idle"
+        ],
+        "fps": 15,
+        "loop": true,
+        "sequence": [
+          {
+            "frame": 0,
+            "durationMs": 7906
+          }
+        ],
+        "anchor": {
+          "x": 140,
+          "y": 248
+        }
+      },
+      "happy": {
+        "frames": [
+          "ember-happy"
+        ],
+        "fps": 15,
+        "loop": false,
+        "sequence": [
+          {
+            "frame": 0,
+            "durationMs": 3800
+          }
+        ],
+        "anchor": {
+          "x": 140,
+          "y": 248
+        }
+      },
+      "greet": {
+        "frames": [
+          "ember-happy"
+        ],
+        "fps": 15,
+        "loop": false,
+        "sequence": [
+          {
+            "frame": 0,
+            "durationMs": 3200
+          }
+        ],
+        "anchor": {
+          "x": 140,
+          "y": 248
+        }
+      },
+      "sleep": {
+        "frames": [
+          "ember-sleep"
+        ],
+        "fps": 15,
+        "loop": true,
+        "sequence": [
+          {
+            "frame": 0,
+            "durationMs": 7906
+          }
+        ],
+        "anchor": {
+          "x": 140,
+          "y": 248
+        }
+      }
+    }
+  },
+  "ambient": {
+    "look": {
+      "frames": [
+        "ember-thinking"
+      ],
+      "fps": 15,
+      "loop": false,
+      "sequence": [
+        {
+          "frame": 0,
+          "durationMs": 4800
+        }
+      ],
+      "anchor": {
+        "x": 140,
+        "y": 248
+      }
+    },
+    "stretch": {
+      "frames": [
+        "ember-happy"
+      ],
+      "fps": 15,
+      "loop": false,
+      "sequence": [
+        {
+          "frame": 0,
+          "durationMs": 3600
+        }
+      ],
+      "anchor": {
+        "x": 140,
+        "y": 248
+      }
+    },
+    "walk": {
+      "frames": [
+        "ember-walk"
+      ],
+      "fps": 15,
+      "loop": true,
+      "sequence": [
+        {
+          "frame": 0,
+          "durationMs": 7906
+        }
+      ],
+      "anchor": {
+        "x": 140,
+        "y": 248
+      }
+    }
+  }
+}

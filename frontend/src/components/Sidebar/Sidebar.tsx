@@ -122,7 +122,7 @@ const Sidebar: React.FC<SidebarProps> = ({
                                 terminalTabs={terminals}
                                 pageOptions={pageOptions}
                                 activePageReference={activePageReference}
-                                renderHeader={actions => <CompanionAssistantHeader actions={actions} socialHost={socialHost} host={companionHost} enabled={companionEnabled} visible={isOpen && activeTab === 'chat'} onManage={onManageCompanion}/>}
+                                renderHeader={actions => <CompanionAssistantHeader actions={actions} socialHost={socialHost} host={companionHost} enabled={companionEnabled} visible={isOpen && activeTab === 'chat'} onManage={onManageCompanion} hideShowcase />}
                                 onClose={onToggle}
                                 activeTerminalTitle={terminals.find(terminal => terminal.id === activeTerminalId)?.title}
                                 activeTerminalStatus={terminals.find(terminal => terminal.id === activeTerminalId)?.status}

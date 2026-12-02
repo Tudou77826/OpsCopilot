@@ -6,30 +6,45 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
-	"reflect"
+	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
 
-func TestCheckPreferredSourceOrder(t *testing.T) {
+func TestCheckPreferredRacesSources(t *testing.T) {
 	githubStatus := &UpdateStatus{Source: "github"}
 	intranetStatus := &UpdateStatus{Source: "intranet"}
-	var stages []string
+
+	// Fast GitHub wins while intranet is still slow.
+	var stage string
 	github := func(context.Context, string) (*UpdateStatus, error) { return githubStatus, nil }
-	intranet := func(context.Context, string, string) (*UpdateStatus, error) {
-		t.Fatal("intranet should not be called after GitHub succeeds")
-		return nil, nil
+	intranet := func(ctx context.Context, _, _ string) (*UpdateStatus, error) {
+		<-ctx.Done()
+		return nil, ctx.Err()
 	}
-	status, err := checkPreferred(context.Background(), "v1.11.2", "http://127.0.0.1:8090", func(stage string) { stages = append(stages, stage) }, github, intranet)
-	if err != nil || status != githubStatus || !reflect.DeepEqual(stages, []string{"github"}) {
-		t.Fatalf("GitHub result = %+v, %v, stages=%v", status, err, stages)
+	status, err := checkPreferred(context.Background(), "v1.11.2", "http://127.0.0.1:8090", func(s string) { stage = s }, github, intranet)
+	if err != nil || status != githubStatus || stage != "parallel" {
+		t.Fatalf("parallel GitHub win = %+v, %v, stage=%q", status, err, stage)
 	}
-	stages = nil
-	github = func(context.Context, string) (*UpdateStatus, error) { return nil, errors.New("offline") }
+
+	// Fast intranet wins immediately when GitHub is slow/failing.
+	github = func(ctx context.Context, _ string) (*UpdateStatus, error) {
+		<-ctx.Done()
+		return nil, errors.New("github timeout")
+	}
 	intranet = func(context.Context, string, string) (*UpdateStatus, error) { return intranetStatus, nil }
-	status, err = checkPreferred(context.Background(), "v1.11.2", "http://127.0.0.1:8090", func(stage string) { stages = append(stages, stage) }, github, intranet)
-	if err != nil || status != intranetStatus || !reflect.DeepEqual(stages, []string{"github", "intranet"}) {
-		t.Fatalf("fallback result = %+v, %v, stages=%v", status, err, stages)
+	status, err = checkPreferred(context.Background(), "v1.11.2", "http://127.0.0.1:8090", nil, github, intranet)
+	if err != nil || status != intranetStatus {
+		t.Fatalf("parallel intranet win = %+v, %v", status, err)
+	}
+
+	// Both fail -> surfaces both underlying errors.
+	github = func(context.Context, string) (*UpdateStatus, error) { return nil, errors.New("http 403: API rate limit exceeded") }
+	intranet = func(context.Context, string, string) (*UpdateStatus, error) { return nil, errors.New("connection refused") }
+	_, err = checkPreferred(context.Background(), "v1.11.2", "http://127.0.0.1:8090", nil, github, intranet)
+	if err == nil || !strings.Contains(err.Error(), "API rate limit exceeded") || !strings.Contains(err.Error(), "connection refused") {
+		t.Fatalf("expected combined error with both causes, got: %v", err)
 	}
 }
 
@@ -37,11 +52,50 @@ func TestCheckPreferredRespectsDeadline(t *testing.T) {
 	parent, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
 	defer cancel()
 	github := func(ctx context.Context, _ string) (*UpdateStatus, error) { <-ctx.Done(); return nil, ctx.Err() }
-	intranet := func(ctx context.Context, _, _ string) (*UpdateStatus, error) { return nil, ctx.Err() }
+	intranet := func(ctx context.Context, _, _ string) (*UpdateStatus, error) { <-ctx.Done(); return nil, ctx.Err() }
 	start := time.Now()
 	_, err := checkPreferred(parent, "v1.11.2", "http://127.0.0.1:8090", nil, github, intranet)
 	if err == nil || time.Since(start) > time.Second {
 		t.Fatalf("deadline result = %v, duration=%s", err, time.Since(start))
+	}
+}
+
+func TestFetchJSONContextRetriesTransientFailure(t *testing.T) {
+	var attempts atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("User-Agent") == "" {
+			t.Errorf("expected User-Agent header")
+		}
+		if attempts.Add(1) < 3 {
+			w.WriteHeader(http.StatusBadGateway)
+			_, _ = w.Write([]byte(`{"message":"upstream bad gateway"}`))
+			return
+		}
+		_ = json.NewEncoder(w).Encode(ReleaseInfo{TagName: "v1.12.0"})
+	}))
+	defer srv.Close()
+
+	var release ReleaseInfo
+	if err := fetchJSONContext(context.Background(), srv.URL, &release); err != nil {
+		t.Fatalf("expected retry to succeed on 3rd attempt, got: %v", err)
+	}
+	if release.TagName != "v1.12.0" || attempts.Load() != 3 {
+		t.Fatalf("got tag=%q attempts=%d", release.TagName, attempts.Load())
+	}
+}
+
+func TestFetchJSONContextSurfacesGitHubErrorMessage(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-RateLimit-Remaining", "0")
+		w.WriteHeader(http.StatusForbidden)
+		_, _ = w.Write([]byte(`{"message":"API rate limit exceeded for 1.2.3.4"}`))
+	}))
+	defer srv.Close()
+
+	var release ReleaseInfo
+	err := fetchJSONContext(context.Background(), srv.URL, &release)
+	if err == nil || !strings.Contains(err.Error(), "403") || !strings.Contains(err.Error(), "API rate limit exceeded") {
+		t.Fatalf("expected detailed 403 rate limit message, got: %v", err)
 	}
 }
 

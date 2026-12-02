@@ -1,0 +1,323 @@
+{
+  "contractVersion": 3,
+  "id": "moss-v9",
+  "speciesId": "moss",
+  "style": "chibi-webp",
+  "frameSize": 280,
+  "colorMode": "animated-webp",
+  "staticAsset": "moss-static",
+  "stageScale": {
+    "child": 0.78,
+    "growing": 0.89,
+    "adult": 1
+  },
+  "sceneBounds": {
+    "left": 0,
+    "top": 21,
+    "right": 279,
+    "bottom": 249
+  },
+  "assets": {
+    "moss-static": {
+      "path": "moss-static.webp",
+      "role": "character",
+      "width": 280,
+      "height": 280
+    },
+    "moss-idle": {
+      "path": "moss-idle.webp",
+      "role": "character",
+      "width": 280,
+      "height": 280
+    },
+    "moss-thinking": {
+      "path": "moss-thinking.webp",
+      "role": "character",
+      "width": 280,
+      "height": 280
+    },
+    "moss-happy": {
+      "path": "moss-happy.webp",
+      "role": "character",
+      "width": 280,
+      "height": 280
+    },
+    "moss-sleep": {
+      "path": "moss-sleep.webp",
+      "role": "character",
+      "width": 280,
+      "height": 280
+    },
+    "moss-walk": {
+      "path": "moss-walk.webp",
+      "role": "character",
+      "width": 280,
+      "height": 280
+    }
+  },
+  "stages": {
+    "child": {
+      "idle": {
+        "frames": [
+          "moss-idle"
+        ],
+        "fps": 15,
+        "loop": true,
+        "sequence": [
+          {
+            "frame": 0,
+            "durationMs": 7906
+          }
+        ],
+        "anchor": {
+          "x": 140,
+          "y": 249
+        }
+      },
+      "happy": {
+        "frames": [
+          "moss-happy"
+        ],
+        "fps": 15,
+        "loop": false,
+        "sequence": [
+          {
+            "frame": 0,
+            "durationMs": 3800
+          }
+        ],
+        "anchor": {
+          "x": 140,
+          "y": 249
+        }
+      },
+      "greet": {
+        "frames": [
+          "moss-happy"
+        ],
+        "fps": 15,
+        "loop": false,
+        "sequence": [
+          {
+            "frame": 0,
+            "durationMs": 3200
+          }
+        ],
+        "anchor": {
+          "x": 140,
+          "y": 249
+        }
+      },
+      "sleep": {
+        "frames": [
+          "moss-sleep"
+        ],
+        "fps": 15,
+        "loop": true,
+        "sequence": [
+          {
+            "frame": 0,
+            "durationMs": 7906
+          }
+        ],
+        "anchor": {
+          "x": 140,
+          "y": 249
+        }
+      }
+    },
+    "growing": {
+      "idle": {
+        "frames": [
+          "moss-idle"
+        ],
+        "fps": 15,
+        "loop": true,
+        "sequence": [
+          {
+            "frame": 0,
+            "durationMs": 7906
+          }
+        ],
+        "anchor": {
+          "x": 140,
+          "y": 249
+        }
+      },
+      "happy": {
+        "frames": [
+          "moss-happy"
+        ],
+        "fps": 15,
+        "loop": false,
+        "sequence": [
+          {
+            "frame": 0,
+            "durationMs": 3800
+          }
+        ],
+        "anchor": {
+          "x": 140,
+          "y": 249
+        }
+      },
+      "greet": {
+        "frames": [
+          "moss-happy"
+        ],
+        "fps": 15,
+        "loop": false,
+        "sequence": [
+          {
+            "frame": 0,
+            "durationMs": 3200
+          }
+        ],
+        "anchor": {
+          "x": 140,
+          "y": 249
+        }
+      },
+      "sleep": {
+        "frames": [
+          "moss-sleep"
+        ],
+        "fps": 15,
+        "loop": true,
+        "sequence": [
+          {
+            "frame": 0,
+            "durationMs": 7906
+          }
+        ],
+        "anchor": {
+          "x": 140,
+          "y": 249
+        }
+      }
+    },
+    "adult": {
+      "idle": {
+        "frames": [
+          "moss-idle"
+        ],
+        "fps": 15,
+        "loop": true,
+        "sequence": [
+          {
+            "frame": 0,
+            "durationMs": 7906
+          }
+        ],
+        "anchor": {
+          "x": 140,
+          "y": 249
+        }
+      },
+      "happy": {
+        "frames": [
+          "moss-happy"
+        ],
+        "fps": 15,
+        "loop": false,
+        "sequence": [
+          {
+            "frame": 0,
+            "durationMs": 3800
+          }
+        ],
+        "anchor": {
+          "x": 140,
+          "y": 249
+        }
+      },
+      "greet": {
+        "frames": [
+          "moss-happy"
+        ],
+        "fps": 15,
+        "loop": false,
+        "sequence": [
+          {
+            "frame": 0,
+            "durationMs": 3200
+          }
+        ],
+        "anchor": {
+          "x": 140,
+          "y": 249
+        }
+      },
+      "sleep": {
+        "frames": [
+          "moss-sleep"
+        ],
+        "fps": 15,
+        "loop": true,
+        "sequence": [
+          {
+            "frame": 0,
+            "durationMs": 7906
+          }
+        ],
+        "anchor": {
+          "x": 140,
+          "y": 249
+        }
+      }
+    }
+  },
+  "ambient": {
+    "look": {
+      "frames": [
+        "moss-thinking"
+      ],
+      "fps": 15,
+      "loop": false,
+      "sequence": [
+        {
+          "frame": 0,
+          "durationMs": 4800
+        }
+      ],
+      "anchor": {
+        "x": 140,
+        "y": 249
+      }
+    },
+    "stretch": {
+      "frames": [
+        "moss-happy"
+      ],
+      "fps": 15,
+      "loop": false,
+      "sequence": [
+        {
+          "frame": 0,
+          "durationMs": 3600
+        }
+      ],
+      "anchor": {
+        "x": 140,
+        "y": 249
+      }
+    },
+    "walk": {
+      "frames": [
+        "moss-walk"
+      ],
+      "fps": 15,
+      "loop": true,
+      "sequence": [
+        {
+          "frame": 0,
+          "durationMs": 7906
+        }
+      ],
+      "anchor": {
+        "x": 140,
+        "y": 249
+      }
+    }
+  }
+}

@@ -41,6 +41,8 @@ export function recolorNaturalPixels(data: Uint8ClampedArray, hue: number): Uint
 }
 const variants = createAssetCache<string>(128);
 export function paletteAsset(id: string, palette: CompanionPalette): Promise<string> {
+  const pack = owners.get(id)?.pack ?? lumenPack;
+  if (pack.contractVersion === 3) return Promise.resolve(assetUrl(id));
   const key = `${id}:${palette}`;
   return variants.get(key, () => new Promise<string>((resolve, reject) => {
     const image = new Image();
@@ -51,7 +53,6 @@ export function paletteAsset(id: string, palette: CompanionPalette): Promise<str
         const context = canvas.getContext('2d'); if (!context) throw new Error('浏览器无法绘制伙伴配色');
         context.drawImage(image, 0, 0);
         const pixels = context.getImageData(0, 0, canvas.width, canvas.height);
-        const pack = owners.get(id)?.pack ?? lumenPack;
         pixels.data.set(pack.contractVersion===2 ? recolorNaturalPixels(pixels.data,pack.paletteHues[palette]!) : recolorPixels(pixels.data, pack.palette, pack.palettes[palette]));
         context.putImageData(pixels, 0, 0); resolve(canvas.toDataURL('image/png'));
       } catch (error) { reject(error); }

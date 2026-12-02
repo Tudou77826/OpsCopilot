@@ -12,12 +12,13 @@ export function SceneCompanion({species,stage,palette,name,action,visible,size,o
 }) {
   const button=useRef<HTMLButtonElement>(null),travel=useRef<Animation>(),timer=useRef<ReturnType<typeof setTimeout>>();
   const position=useRef(0),next=useRef(0),direction=useRef<-1|1>(1),queue=useRef<MotionSegment[]>([]),pending=useRef<'greet'|'happy'>(),lastFrame=useRef(0);
-  const [current,setCurrent]=useState<MotionSegment>({action:'idle',facing:0}),[epoch,setEpoch]=useState<number|null>(null),[running,setRunning]=useState(false);
-  const currentRef=useRef(current),completion=useRef(onComplete),active=useRef(running);
+  const [current,setCurrent]=useState<MotionSegment>({action:'idle',facing:0}),[epoch,setEpoch]=useState<number|null>(null),[running,setRunning]=useState(false),[jelly,setJelly]=useState(false);
+  const currentRef=useRef(current),completion=useRef(onComplete),active=useRef(running),jellyTimer=useRef<ReturnType<typeof setTimeout>>();
   currentRef.current=current;completion.current=onComplete;active.current=running;
   const pack=packForSpecies(species),scale=companionDisplayScale(pack,stage);
   const silhouette=visibleFrameWidthRatio(pack,stage);
   const locomotion=pack.contractVersion===2?pack.locomotion:undefined;
+  const hasAmbient=Boolean(locomotion||(pack.contractVersion===3&&pack.ambient));
   function transform(x:number){return 'translateX(calc(-50% + '+x+'px))';}
   function freezeTravel(destination?:number) {
     const element=button.current;
@@ -98,10 +99,10 @@ export function SceneCompanion({species,stage,palette,name,action,visible,size,o
     else {freezeTravel();respond(action);}
   },[action]);
   useEffect(()=>{
-    if(!running||!locomotion||epoch===null||current.action!=='idle'&&current.action!=='stand')return;
+    if(!running||!hasAmbient||epoch===null||current.action!=='idle'&&current.action!=='stand')return;
     timer.current=setTimeout(()=>{
       const selected=ambientAction(next.current++);
-      if(selected==='walk'&&button.current) {
+      if(selected==='walk'&&locomotion&&button.current) {
         const bounds=roamingRange(button.current.parentElement!.clientWidth,button.current.offsetWidth,scale,silhouette);
         const planned=planSteps(position.current,direction.current,bounds.min,bounds.max,locomotion.stride,button.current.offsetWidth,scale);
         if(planned.repetitions>0){play(walkSequence(currentRef.current.facing,direction.current,planned.repetitions,planned.destination));direction.current=direction.current===1?-1:1;}
@@ -109,11 +110,18 @@ export function SceneCompanion({species,stage,palette,name,action,visible,size,o
       } else play(responseSequence(currentRef.current.facing,selected==='walk'?'look':selected));
     },ambientDelay(Math.random()));
     return()=>clearTimeout(timer.current);
-  },[running,epoch,current,locomotion,scale,silhouette]);
-  useEffect(()=>()=>{clearTimeout(timer.current);freezeTravel();},[]);
-  return <button ref={button} type="button" className="oc-companion-touch oc-companion-roaming" style={{width:size,height:size}}
+  },[running,epoch,current,locomotion,hasAmbient,scale,silhouette]);
+  useEffect(()=>()=>{clearTimeout(timer.current);clearTimeout(jellyTimer.current);freezeTravel();},[]);
+  function handleInteract() {
+    clearTimeout(jellyTimer.current);
+    setJelly(false);
+    jellyTimer.current=setTimeout(()=>setJelly(false),520);
+    setJelly(true);
+    onInteract();
+  }
+  return <button ref={button} type="button" className={'oc-companion-touch oc-companion-roaming'+(jelly?' oc-companion-jelly':'')} style={{width:size,height:size}}
     data-ambient={current.action} data-facing={current.facing===0?'front':current.facing<0?'left':'right'} data-roaming={running&&current.action==='walk'}
-    aria-label={'与'+name+'打招呼'} title="点击伙伴，打个招呼" onClick={onInteract}>
+    aria-label={'与'+name+'打招呼'} title="点击伙伴，打个招呼" onClick={handleInteract}>
     <PixelSprite species={species} stage={stage} palette={palette} name={name} action={current.action} scale={3} animate={running}
       startedAt={epoch} repetitions={current.repetitions} entryFrame={current.entryFrame} stopContact={current.stopContact} mirror={current.facing<0}
       onReady={ready} onFrame={frameChanged} onComplete={complete}/>

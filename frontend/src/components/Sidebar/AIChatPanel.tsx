@@ -23,6 +23,7 @@ import '../AssistantLibrary/assistantLibrary.css';
 import './aiChatPanel.css';
 import { AssistantModelPicker } from './AssistantModelPicker';
 import { AssistantContextUsage } from './AssistantContextUsage';
+import { emitCompanionSignal } from '../../../../frontend-shell/src/companion/signals';
 import { AssistantApprovalMode } from './AssistantApprovalMode';
 import { AssistantPagePicker, PageReferenceTags, samePage } from './AssistantPageReferences';
 import { atHistoryBoundary } from '../AI/textareaHistoryBoundary';
@@ -101,6 +102,20 @@ export default function AIChatPanel({ activeTerminalTitle, activeTerminalTarget,
     const history = useRef<HTMLDivElement>(null);
     const followLatest = useRef(true);
     const busy = !!assistant.current;
+    const prevBusyRef = useRef(false);
+    useEffect(() => {
+        const wasBusy = prevBusyRef.current;
+        prevBusyRef.current = busy;
+        if (!wasBusy && busy) {
+            emitCompanionSignal({ type: 'thinking', text: '正在帮你分析排查中…' });
+        } else if (wasBusy && !busy) {
+            if (controlError || assistant.restoreError) {
+                emitCompanionSignal({ type: 'alert', text: '本轮处理出现异常' });
+            } else {
+                emitCompanionSignal({ type: 'happy', text: '分析完成啦，快看看结果！' });
+            }
+        }
+    }, [busy, controlError, assistant.restoreError]);
     const messages = assistant.messages;
     function navigateInputHistory(direction:'up'|'down', element:HTMLTextAreaElement): boolean {
         if (draft || showMenu || referenceOpen || !atHistoryBoundary(element, direction)) return false;

@@ -5,13 +5,15 @@ import { roamingRange } from './ambientMotion';
 import { planSteps } from './motionSequence';
 it('renders every species at 70% while keeping travel stride and floor limits consistent',()=>{
  for(const species of ['lumen','ember','moss','bolt','astra','tide','sage'])for(const stage of ['child','growing','adult'] as const){
-  const pack=packForSpecies(species);if(pack.contractVersion!==2)throw new Error('Detailed pack required');
+  const pack=packForSpecies(species);if(pack.contractVersion!==2&&pack.contractVersion!==3)throw new Error('Modern pack required');
   const scale=companionDisplayScale(pack,stage);
   expect(scale).toBeCloseTo(.7*pack.stageScale![stage]);
-  const range=roamingRange(420,320,scale),travel=planSteps(0,1,range.min,range.max,pack.locomotion!.stride,320,scale);
-  expect(travel.repetitions).toBeGreaterThan(0);
-  expect(travel.destination).toBeLessThanOrEqual(range.max);
-  expect(travel.destination/travel.repetitions).toBeCloseTo(pack.locomotion!.stride*320/256*scale);
+  if(pack.contractVersion===2){
+   const range=roamingRange(420,320,scale),travel=planSteps(0,1,range.min,range.max,pack.locomotion!.stride,320,scale);
+   expect(travel.repetitions).toBeGreaterThan(0);
+   expect(travel.destination).toBeLessThanOrEqual(range.max);
+   expect(travel.destination/travel.repetitions).toBeCloseTo(pack.locomotion!.stride*320/256*scale);
+  }
  }
 });
 it('finishes a whole number of walk cycles on the first grounded contact',()=>{
@@ -51,7 +53,7 @@ it('fits scaled artwork using the full stage height at both resize extremes',()=
   const pack=packForSpecies(species),stage='child' as const;
   const clip=pack.stages[stage].idle,native=pack.assets[clip.frames[0]];
   const ratio=visibleFrameHeightRatio(pack,stage);
-  if(pack.contractVersion!==2 || !pack.sceneBounds) throw new Error('Current roster must provide measured bounds');
+  if((pack.contractVersion!==2&&pack.contractVersion!==3) || !pack.sceneBounds) throw new Error('Current roster must provide measured bounds');
   const bounds=pack.sceneBounds;
   expect(ratio).toBeCloseTo((bounds.bottom-bounds.top)*companionDisplayScale(pack,stage)/native.height);
   const radius=visibleFrameWidthRatio(pack,stage)*native.width/2;

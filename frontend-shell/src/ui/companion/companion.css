@@ -11,10 +11,19 @@
 .oc-pixel-sprite[data-action="sleep"] { animation: oc-companion-sleep 6s ease-in-out infinite; }
 .oc-pixel-sprite[data-action="greet"] { animation: none; }
 .oc-pixel-sprite[data-action="happy"] { animation: none; }
+.oc-pixel-sprite[data-pack-style="chibi-webp"] { animation: none; filter: drop-shadow(0 6px 10px var(--companion-scene-shade)); }
+.oc-companion-jelly .oc-pixel-sprite { animation: oc-companion-jelly .48s cubic-bezier(.28, .84, .42, 1); }
 .oc-pixel-sprite[data-motion="paused"] { animation-play-state: paused; }
 .oc-pixel-sprite[data-motion="reduced"] { animation: none; }
 @keyframes oc-companion-breathe { 0%, 100% { scale: 1 1; } 50% { scale: 1.004 .996; } }
 @keyframes oc-companion-sleep { 0%, 100% { scale: 1 1; } 50% { scale: 1.012 .98; } }
+@keyframes oc-companion-jelly {
+  0% { scale: 1 1; }
+  25% { scale: 1.09 .9; }
+  52% { scale: .95 1.06; }
+  76% { scale: 1.03 .98; }
+  100% { scale: 1 1; }
+}
 @media (prefers-reduced-motion: reduce) { .oc-pixel-sprite { animation: none; } }
 .oc-companion-page { display: grid; gap: var(--space-8); color: var(--text-primary); container: companion-settings / inline-size; }
 .oc-companion-page h2, .oc-companion-page h3 { margin: 0; }

@@ -1,0 +1,323 @@
+{
+  "contractVersion": 3,
+  "id": "tide-v9",
+  "speciesId": "tide",
+  "style": "chibi-webp",
+  "frameSize": 280,
+  "colorMode": "animated-webp",
+  "staticAsset": "tide-static",
+  "stageScale": {
+    "child": 0.78,
+    "growing": 0.89,
+    "adult": 1
+  },
+  "sceneBounds": {
+    "left": 22,
+    "top": 10,
+    "right": 258,
+    "bottom": 270
+  },
+  "assets": {
+    "tide-static": {
+      "path": "tide-static.webp",
+      "role": "character",
+      "width": 280,
+      "height": 280
+    },
+    "tide-idle": {
+      "path": "tide-idle.webp",
+      "role": "character",
+      "width": 280,
+      "height": 280
+    },
+    "tide-thinking": {
+      "path": "tide-thinking.webp",
+      "role": "character",
+      "width": 280,
+      "height": 280
+    },
+    "tide-happy": {
+      "path": "tide-happy.webp",
+      "role": "character",
+      "width": 280,
+      "height": 280
+    },
+    "tide-sleep": {
+      "path": "tide-sleep.webp",
+      "role": "character",
+      "width": 280,
+      "height": 280
+    },
+    "tide-walk": {
+      "path": "tide-walk.webp",
+      "role": "character",
+      "width": 280,
+      "height": 280
+    }
+  },
+  "stages": {
+    "child": {
+      "idle": {
+        "frames": [
+          "tide-idle"
+        ],
+        "fps": 15,
+        "loop": true,
+        "sequence": [
+          {
+            "frame": 0,
+            "durationMs": 7906
+          }
+        ],
+        "anchor": {
+          "x": 140,
+          "y": 270
+        }
+      },
+      "happy": {
+        "frames": [
+          "tide-happy"
+        ],
+        "fps": 15,
+        "loop": false,
+        "sequence": [
+          {
+            "frame": 0,
+            "durationMs": 3800
+          }
+        ],
+        "anchor": {
+          "x": 140,
+          "y": 270
+        }
+      },
+      "greet": {
+        "frames": [
+          "tide-happy"
+        ],
+        "fps": 15,
+        "loop": false,
+        "sequence": [
+          {
+            "frame": 0,
+            "durationMs": 3200
+          }
+        ],
+        "anchor": {
+          "x": 140,
+          "y": 270
+        }
+      },
+      "sleep": {
+        "frames": [
+          "tide-sleep"
+        ],
+        "fps": 15,
+        "loop": true,
+        "sequence": [
+          {
+            "frame": 0,
+            "durationMs": 7906
+          }
+        ],
+        "anchor": {
+          "x": 140,
+          "y": 270
+        }
+      }
+    },
+    "growing": {
+      "idle": {
+        "frames": [
+          "tide-idle"
+        ],
+        "fps": 15,
+        "loop": true,
+        "sequence": [
+          {
+            "frame": 0,
+            "durationMs": 7906
+          }
+        ],
+        "anchor": {
+          "x": 140,
+          "y": 270
+        }
+      },
+      "happy": {
+        "frames": [
+          "tide-happy"
+        ],
+        "fps": 15,
+        "loop": false,
+        "sequence": [
+          {
+            "frame": 0,
+            "durationMs": 3800
+          }
+        ],
+        "anchor": {
+          "x": 140,
+          "y": 270
+        }
+      },
+      "greet": {
+        "frames": [
+          "tide-happy"
+        ],
+        "fps": 15,
+        "loop": false,
+        "sequence": [
+          {
+            "frame": 0,
+            "durationMs": 3200
+          }
+        ],
+        "anchor": {
+          "x": 140,
+          "y": 270
+        }
+      },
+      "sleep": {
+        "frames": [
+          "tide-sleep"
+        ],
+        "fps": 15,
+        "loop": true,
+        "sequence": [
+          {
+            "frame": 0,
+            "durationMs": 7906
+          }
+        ],
+        "anchor": {
+          "x": 140,
+          "y": 270
+        }
+      }
+    },
+    "adult": {
+      "idle": {
+        "frames": [
+          "tide-idle"
+        ],
+        "fps": 15,
+        "loop": true,
+        "sequence": [
+          {
+            "frame": 0,
+            "durationMs": 7906
+          }
+        ],
+        "anchor": {
+          "x": 140,
+          "y": 270
+        }
+      },
+      "happy": {
+        "frames": [
+          "tide-happy"
+        ],
+        "fps": 15,
+        "loop": false,
+        "sequence": [
+          {
+            "frame": 0,
+            "durationMs": 3800
+          }
+        ],
+        "anchor": {
+          "x": 140,
+          "y": 270
+        }
+      },
+      "greet": {
+        "frames": [
+          "tide-happy"
+        ],
+        "fps": 15,
+        "loop": false,
+        "sequence": [
+          {
+            "frame": 0,
+            "durationMs": 3200
+          }
+        ],
+        "anchor": {
+          "x": 140,
+          "y": 270
+        }
+      },
+      "sleep": {
+        "frames": [
+          "tide-sleep"
+        ],
+        "fps": 15,
+        "loop": true,
+        "sequence": [
+          {
+            "frame": 0,
+            "durationMs": 7906
+          }
+        ],
+        "anchor": {
+          "x": 140,
+          "y": 270
+        }
+      }
+    }
+  },
+  "ambient": {
+    "look": {
+      "frames": [
+        "tide-thinking"
+      ],
+      "fps": 15,
+      "loop": false,
+      "sequence": [
+        {
+          "frame": 0,
+          "durationMs": 4800
+        }
+      ],
+      "anchor": {
+        "x": 140,
+        "y": 270
+      }
+    },
+    "stretch": {
+      "frames": [
+        "tide-happy"
+      ],
+      "fps": 15,
+      "loop": false,
+      "sequence": [
+        {
+          "frame": 0,
+          "durationMs": 3600
+        }
+      ],
+      "anchor": {
+        "x": 140,
+        "y": 270
+      }
+    },
+    "walk": {
+      "frames": [
+        "tide-walk"
+      ],
+      "fps": 15,
+      "loop": true,
+      "sequence": [
+        {
+          "frame": 0,
+          "durationMs": 7906
+        }
+      ],
+      "anchor": {
+        "x": 140,
+        "y": 270
+      }
+    }
+  }
+}
