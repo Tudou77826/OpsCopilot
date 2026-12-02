@@ -32,12 +32,17 @@ func (a *App) databaseService() *dbworkspace.Service {
 		a.database = dbworkspace.New(filepath.Join(dir, "database-connections.json"), secrets)
 		a.database.Gateway = a.openDatabaseGateway
 		a.database.BuildVersion = Version
-		a.database.ResolveJDBCRuntime = resolveDesktopJDBCRuntime
+		a.database.ResolveJDBCRuntime = a.resolveDesktopJDBCRuntime
 	}
 	return a.database
 }
 
-func (a *App) DatabaseProfiles() ([]dbworkspace.Profile, error) { return a.databaseService().List() }
+func (a *App) DatabaseProfiles() ([]dbworkspace.Profile, error) {
+	if a.GetDesktopRuntimeStatus().Phase == "idle" {
+		a.prepareDesktopRuntime(a.ctx)
+	}
+	return a.databaseService().List()
+}
 func (a *App) DatabasePassword(id string) (string, error)       { return a.databaseService().Password(id) }
 func (a *App) DatabaseGroups() ([]string, error)                { return a.databaseService().Groups() }
 func (a *App) DatabaseCreateGroup(name string) error            { return a.databaseService().CreateGroup(name) }

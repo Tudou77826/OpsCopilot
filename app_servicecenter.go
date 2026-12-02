@@ -6,7 +6,6 @@ import (
 	"path/filepath"
 
 	"github.com/wailsapp/wails/v2/pkg/runtime"
-	"opscopilot/pkg/desktopruntime"
 	"opscopilot/pkg/servicecenter"
 )
 
@@ -15,10 +14,7 @@ const defaultServiceCenterURL = "http://7.151.6.56:9080"
 func (a *App) initServiceCenter() {
 	a.serviceCenter = servicecenter.NewClientWithDefault(filepath.Join(a.configMgr.Directory(), "service-center.json"), Version, defaultServiceCenterURL)
 	a.serviceCenter.SetStartupReadiness(func() bool {
-		if desktopruntime.ExpectedSHA256 == "" {
-			return true
-		}
-		return a.GetDesktopRuntimeStatus().Phase == "ready"
+		return a.GetDesktopRuntimeStatus().Phase != "error"
 	})
 	go a.serviceCenter.Run(a.ctx)
 }

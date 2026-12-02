@@ -821,7 +821,7 @@ func (a *App) startup(ctx context.Context) {
 	a.initSessionShareStore()
 
 	// Finalize only after the matching JDBC helper and Java have been installed.
-	a.prepareDesktopRuntime(ctx)
+	a.initDesktopRuntime(ctx)
 }
 
 // beforeClose is called before the application closes

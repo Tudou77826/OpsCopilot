@@ -29,9 +29,9 @@ const maxExpanded = 1024 * 1024 * 1024
 var ExpectedSHA256 string
 var ready sync.Map
 
-// Windows 下解压并刚执行完 java.exe 后，安全软件（Defender/EDR）、系统索引或内核句柄释放
-// 可能短暂占用 .prepare-* 目录导致 os.Rename 返回 Access is denied / Sharing violation。
-// 通过有界退避重试吸收瞬时锁冲突；测试中可替换 renameDir / renameRetrySleep。
+// Windows 下解压大量文件时，安全软件（Defender/EDR）或系统索引可能短暂占用 .prepare-* 目录
+// 导致 os.Rename 返回 Access is denied / Sharing violation。
+// 通过先重命名再探活（避免执行 java.exe 后再重命名）配合有界退避重试消除锁冲突。
 var (
 	renameDir         = os.Rename
 	renameRetryDelays = []time.Duration{
@@ -44,6 +44,9 @@ var (
 		time.Second,
 		time.Second,
 		time.Second,
+		2 * time.Second,
+		2 * time.Second,
+		2 * time.Second,
 	}
 	renameRetrySleep = func(ctx context.Context, d time.Duration) error {
 		timer := time.NewTimer(d)
@@ -87,6 +90,21 @@ func sweepStalePrepareDirs(parent string) {
 
 func managedDir(appDir, digest string) string {
 	return filepath.Join(appDir, "jdbc-runtime", "managed", digest)
+}
+
+// CheckReady performs a lightweight read-only check for an already committed
+// runtime without extracting or spawning Java. Used for lazy startup checks.
+func CheckReady(appDir, digest string) bool {
+	if digest == "" || !validDigest(digest) {
+		return false
+	}
+	target := managedDir(appDir, digest)
+	b, err := os.ReadFile(filepath.Join(target, receipt))
+	if err != nil || string(b) != digest {
+		return false
+	}
+	ready.Store(target, true)
+	return true
 }
 
 // Resolve never falls back to a different version for a managed executable.
@@ -178,15 +196,10 @@ func ensure(ctx context.Context, appDir, digest string, progress func(string), p
 			return fmt.Errorf("解压数据库组件失败: %w", err)
 		}
 	}
-	progress("正在检查 Java 运行环境…")
-	if err = probe(ctx, stage); err != nil {
-		return fmt.Errorf("数据库组件运行检查失败: %w", err)
-	}
-	if err = os.WriteFile(filepath.Join(stage, receipt), []byte(digest), 0644); err != nil {
-		return err
-	}
-	// A damaged version is kept for diagnosis; never overwrite files of a running
-	// Java process. A fresh process will select the committed replacement.
+	// Commit the extracted files into target BEFORE executing java.exe so Windows
+	// Defender/EDR process-execution scans never lock the staging directory during
+	// os.Rename. Resolve() requires the .bundle-ready receipt written only after
+	// probe succeeds, so an unprobed target is never treated as ready.
 	if _, err = os.Lstat(target); err == nil {
 		quarantine := target + ".damaged-" + fmt.Sprint(time.Now().UnixNano())
 		if err = renameWithRetry(ctx, target, quarantine); err != nil {
@@ -200,6 +213,13 @@ func ensure(ctx context.Context, appDir, digest string, progress func(string), p
 			return fmt.Errorf("启用数据库组件失败（目录可能被安全软件或系统索引临时占用，请稍后重试）: %w", err)
 		}
 		return fmt.Errorf("启用数据库组件失败: %w", err)
+	}
+	progress("正在检查 Java 运行环境…")
+	if err = probe(ctx, target); err != nil {
+		return fmt.Errorf("数据库组件运行检查失败: %w", err)
+	}
+	if err = os.WriteFile(filepath.Join(target, receipt), []byte(digest), 0644); err != nil {
+		return err
 	}
 	ready.Store(target, true)
 	return nil
