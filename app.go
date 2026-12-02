@@ -128,6 +128,8 @@ type App struct {
 	assistantProjectsOnce     sync.Once
 	assistantProjects         *assistantlocal.Projects
 	assistantRunning          bool
+	preparedUpdateMu          sync.Mutex
+	preparedUpdate            *preparedUpdateState
 	assistantDone             chan struct{}
 	workspaceOnce             sync.Once
 	workspace                 *workspace.Service
@@ -540,8 +542,59 @@ func (a *App) CheckUpdate() string {
 	return string(result)
 }
 
-// DoUpdate downloads the update, writes a manifest, and relaunches self in update mode.
-func (a *App) DoUpdate(downloadURL string) string {
+type preparedUpdateState struct {
+	exePath      string
+	manifestPath string
+	upgradeID    string
+	version      string
+	downloadURL  string
+}
+
+// GetPreparedUpdate reports whether a downloaded update package is ready to
+// install on explicit user authorization.
+func (a *App) GetPreparedUpdate() string {
+	a.preparedUpdateMu.Lock()
+	prep := a.preparedUpdate
+	a.preparedUpdateMu.Unlock()
+	if prep == nil {
+		b, _ := json.Marshal(map[string]interface{}{"ready": false})
+		return string(b)
+	}
+	if _, err := os.Stat(prep.manifestPath); err != nil {
+		a.preparedUpdateMu.Lock()
+		if a.preparedUpdate == prep {
+			a.preparedUpdate = nil
+		}
+		a.preparedUpdateMu.Unlock()
+		b, _ := json.Marshal(map[string]interface{}{"ready": false})
+		return string(b)
+	}
+	b, _ := json.Marshal(map[string]interface{}{
+		"ready":       true,
+		"version":     prep.version,
+		"downloadUrl": prep.downloadURL,
+	})
+	return string(b)
+}
+
+// DownloadUpdate downloads, verifies, extracts, and stages the update manifest
+// without restarting the application. Call ApplyPreparedUpdate after explicit
+// user confirmation to restart and install.
+func (a *App) DownloadUpdate(downloadURL string) string {
+	a.preparedUpdateMu.Lock()
+	existing := a.preparedUpdate
+	a.preparedUpdateMu.Unlock()
+	if existing != nil && existing.downloadURL == downloadURL {
+		if _, err := os.Stat(existing.manifestPath); err == nil {
+			b, _ := json.Marshal(map[string]interface{}{
+				"ok":           true,
+				"version":      existing.version,
+				"alreadyReady": true,
+			})
+			return string(b)
+		}
+	}
+
 	var artifact *updater.Asset
 	target := Version
 	if base := a.GetServiceCenterSettings().BaseURL; base != "" {
@@ -578,12 +631,7 @@ func (a *App) DoUpdate(downloadURL string) string {
 		target = status.LatestVer
 	}
 	upgradeID := uuid.NewString()
-	if desktopInstallationLease != nil {
-		if err := desktopInstallationLease.CheckUpdate(); err != nil {
-			return toJSONError(err.Error())
-		}
-	}
-	slog.Info("update: starting", "url", downloadURL)
+	slog.Info("update: downloading package", "url", downloadURL)
 
 	exePath, err := os.Executable()
 	if err != nil {
@@ -594,6 +642,9 @@ func (a *App) DoUpdate(downloadURL string) string {
 	slog.Info("update: paths resolved", "exePath", exePath, "exeDir", exeDir, "tempDir", tempDir)
 
 	progressFn := func(p updater.DownloadProgress) {
+		if a.ctx == nil {
+			return
+		}
 		runtime.EventsEmit(a.ctx, "update-download-progress", map[string]interface{}{
 			"bytesDownloaded": p.BytesDownloaded,
 			"bytesTotal":      p.BytesTotal,
@@ -641,36 +692,84 @@ func (a *App) DoUpdate(downloadURL string) string {
 		return toJSONError(fmt.Sprintf("write manifest: %v", err))
 	}
 
+	a.preparedUpdateMu.Lock()
+	a.preparedUpdate = &preparedUpdateState{
+		exePath:      exePath,
+		manifestPath: manifestPath,
+		upgradeID:    upgradeID,
+		version:      target,
+		downloadURL:  downloadURL,
+	}
+	a.preparedUpdateMu.Unlock()
+
+	if a.ctx != nil {
+		runtime.EventsEmit(a.ctx, "update-downloaded", map[string]interface{}{
+			"ok":      true,
+			"version": target,
+		})
+	}
+	result, _ := json.Marshal(map[string]interface{}{
+		"ok":      true,
+		"version": target,
+	})
+	return string(result)
+}
+
+// ApplyPreparedUpdate launches the staged self-update helper and restarts the
+// application. Must only be called after explicit user authorization.
+func (a *App) ApplyPreparedUpdate() string {
+	a.preparedUpdateMu.Lock()
+	prep := a.preparedUpdate
+	a.preparedUpdateMu.Unlock()
+	if prep == nil {
+		return toJSONError("尚未下载待安装的更新包，请先检查并下载更新")
+	}
+	if _, err := os.Stat(prep.manifestPath); err != nil {
+		return toJSONError("更新包已失效，请重新下载")
+	}
 	if desktopInstallationLease != nil {
 		if err := desktopInstallationLease.CheckUpdate(); err != nil {
 			return toJSONError(err.Error())
 		}
 	}
 	if a.serviceCenter != nil {
-		if err := a.serviceCenter.PendingUpgrade(upgradeID, target); err != nil {
+		if err := a.serviceCenter.PendingUpgrade(prep.upgradeID, prep.version); err != nil {
 			return toJSONError("无法保存升级状态，请检查配置目录权限")
 		}
 	}
-	if err := launchSelfUpdate(exePath, manifestPath); err != nil {
+	if err := launchSelfUpdate(prep.exePath, prep.manifestPath); err != nil {
 		if a.serviceCenter != nil {
-			a.serviceCenter.Upgrade(upgradeID, target, "install", "failure", "install")
+			a.serviceCenter.Upgrade(prep.upgradeID, prep.version, "install", "failure", "install")
 		}
 		slog.Error("update: launch self-update failed", "error", err)
 		return toJSONError(fmt.Sprintf("launch updater: %v", err))
 	}
-	// Startup reports completion only after the matching database runtime is ready.
 	slog.Info("update: self-update launched, scheduling quit")
 
-	runtime.EventsEmit(a.ctx, "update-ready", map[string]interface{}{"ok": true})
+	if a.ctx != nil {
+		runtime.EventsEmit(a.ctx, "update-ready", map[string]interface{}{"ok": true})
+	}
 
 	go func() {
-		time.Sleep(2 * time.Second)
+		time.Sleep(1500 * time.Millisecond)
 		a.isForceQuitting = true
 		runtime.Quit(a.ctx)
 	}()
 
 	result, _ := json.Marshal(map[string]interface{}{"ok": true})
 	return string(result)
+}
+
+// DoUpdate downloads the update, writes a manifest, and relaunches self in update mode.
+func (a *App) DoUpdate(downloadURL string) string {
+	raw := a.DownloadUpdate(downloadURL)
+	var res struct {
+		OK bool `json:"ok"`
+	}
+	if err := json.Unmarshal([]byte(raw), &res); err != nil || !res.OK {
+		return raw
+	}
+	return a.ApplyPreparedUpdate()
 }
 
 // launchSelfUpdate starts the updater process (detached, hidden window).

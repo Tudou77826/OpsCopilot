@@ -12,31 +12,39 @@ import (
 	"time"
 )
 
-func TestCheckPreferredRacesSources(t *testing.T) {
-	githubStatus := &UpdateStatus{Source: "github"}
-	intranetStatus := &UpdateStatus{Source: "intranet"}
+func TestCheckPreferredRacesAndPicksNewerVersion(t *testing.T) {
+	githubNewer := &UpdateStatus{Source: "github", LatestVer: "v1.12.6"}
+	intranetStale := &UpdateStatus{Source: "intranet", LatestVer: "v1.12.4"}
 
-	// Fast GitHub wins while intranet is still slow.
+	// Fast GitHub wins immediately.
 	var stage string
-	github := func(context.Context, string) (*UpdateStatus, error) { return githubStatus, nil }
+	github := func(context.Context, string) (*UpdateStatus, error) { return githubNewer, nil }
 	intranet := func(ctx context.Context, _, _ string) (*UpdateStatus, error) {
 		<-ctx.Done()
 		return nil, ctx.Err()
 	}
 	status, err := checkPreferred(context.Background(), "v1.11.2", "http://127.0.0.1:8090", func(s string) { stage = s }, github, intranet)
-	if err != nil || status != githubStatus || stage != "parallel" {
+	if err != nil || status != githubNewer || stage != "parallel" {
 		t.Fatalf("parallel GitHub win = %+v, %v, stage=%q", status, err, stage)
 	}
 
-	// Fast intranet wins immediately when GitHub is slow/failing.
+	// Fast stale intranet waits for GitHub and picks newer GitHub version.
 	github = func(ctx context.Context, _ string) (*UpdateStatus, error) {
-		<-ctx.Done()
-		return nil, errors.New("github timeout")
+		time.Sleep(40 * time.Millisecond)
+		return githubNewer, nil
 	}
-	intranet = func(context.Context, string, string) (*UpdateStatus, error) { return intranetStatus, nil }
+	intranet = func(context.Context, string, string) (*UpdateStatus, error) { return intranetStale, nil }
 	status, err = checkPreferred(context.Background(), "v1.11.2", "http://127.0.0.1:8090", nil, github, intranet)
-	if err != nil || status != intranetStatus {
-		t.Fatalf("parallel intranet win = %+v, %v", status, err)
+	if err != nil || status != githubNewer {
+		t.Fatalf("expected newer GitHub over fast stale intranet, got = %+v, %v", status, err)
+	}
+
+	// Fast intranet wins immediately when GitHub errors.
+	github = func(context.Context, string) (*UpdateStatus, error) { return nil, errors.New("github offline") }
+	intranet = func(context.Context, string, string) (*UpdateStatus, error) { return intranetStale, nil }
+	status, err = checkPreferred(context.Background(), "v1.11.2", "http://127.0.0.1:8090", nil, github, intranet)
+	if err != nil || status != intranetStale {
+		t.Fatalf("expected intranet fallback when GitHub errors, got = %+v, %v", status, err)
 	}
 
 	// Both fail -> surfaces both underlying errors.

@@ -48,7 +48,7 @@ interface DownloadProgress {
     message?: string;
 }
 
-type UpdateState = 'idle' | 'checking' | 'available' | 'no-update' | 'error' | 'downloading' | 'ready';
+type UpdateState = 'idle' | 'checking' | 'available' | 'no-update' | 'error' | 'downloading' | 'ready' | 'restarting';
 
 const GITHUB_REPO = 'https://github.com/Tudou77826/OpsCopilot';
 
@@ -149,8 +149,97 @@ const AboutPanel: React.FC = () => {
                 const v = await window.go?.main?.App?.GetVersion?.();
                 if (v) setCurrentVersion(v);
             } catch { /* ignore */ }
+            try {
+                // @ts-ignore
+                const rawPrep = await window.go?.main?.App?.GetPreparedUpdate?.();
+                if (rawPrep) {
+                    const prep = typeof rawPrep === 'string' ? JSON.parse(rawPrep) : rawPrep;
+                    if (prep?.ready) {
+                        if (prep.version) setLatestVersion(prep.version);
+                        if (prep.downloadUrl) setDownloadURL(prep.downloadUrl);
+                        setUpdateState('ready');
+                    }
+                }
+            } catch { /* ignore */ }
         };
         loadVersion();
+    }, []);
+
+    // 第一步：后台自动下载并校验解压更新包（绝不自动重启）
+    const startDownload = useCallback(async (urlOverride?: string) => {
+        const targetUrl = urlOverride || downloadURL;
+        if (!targetUrl) return;
+        setProgress({ bytesDownloaded: 0, bytesTotal: 0, percentage: 0, speedBps: 0 });
+        setDownloadMsg('');
+        setErrorMsg('');
+        setErrorDetail('');
+        setUpdateState('downloading');
+
+        let offProgress: (() => void) | undefined;
+        let offDownloaded: (() => void) | undefined;
+
+        try {
+            offProgress = EventsOn('update-download-progress', (data: DownloadProgress) => {
+                if (data.bytesTotal > 0) {
+                    setProgress(data);
+                }
+                if (data.message) {
+                    setDownloadMsg(data.message);
+                }
+            });
+            offDownloaded = EventsOn('update-downloaded', () => {
+                setProgress(prev => ({ ...prev, percentage: 100 }));
+                setUpdateState('ready');
+            });
+
+            // @ts-ignore
+            const raw = await window.go?.main?.App?.DownloadUpdate?.(targetUrl);
+            if (raw) {
+                const result = typeof raw === 'string' ? JSON.parse(raw) : raw;
+                if (!result.ok) {
+                    const rawErr = result.error || '';
+                    setUpdateState('error');
+                    setErrorMsg(friendlyError(rawErr));
+                    setErrorDetail(rawErr);
+                } else {
+                    setProgress(prev => ({ ...prev, percentage: 100 }));
+                    setUpdateState('ready');
+                }
+            }
+        } catch (e: any) {
+            const rawErr = e?.message || String(e);
+            setUpdateState('error');
+            setErrorMsg(friendlyError(rawErr));
+            setErrorDetail(rawErr);
+        } finally {
+            offProgress?.();
+            offDownloaded?.();
+        }
+    }, [downloadURL]);
+
+    // 第二步：仅在用户明确点击授权后，才启动自更新并重启应用
+    const handleApplyUpdate = useCallback(async () => {
+        setErrorMsg('');
+        setErrorDetail('');
+        setUpdateState('restarting');
+        try {
+            // @ts-ignore
+            const raw = await window.go?.main?.App?.ApplyPreparedUpdate?.();
+            if (raw) {
+                const result = typeof raw === 'string' ? JSON.parse(raw) : raw;
+                if (!result.ok) {
+                    const rawErr = result.error || '';
+                    setUpdateState('error');
+                    setErrorMsg(friendlyError(rawErr));
+                    setErrorDetail(rawErr);
+                }
+            }
+        } catch (e: any) {
+            const rawErr = e?.message || String(e);
+            setUpdateState('error');
+            setErrorMsg(friendlyError(rawErr));
+            setErrorDetail(rawErr);
+        }
     }, []);
 
     const handleCheck = useCallback(async (): Promise<UpdateStatus | null> => {
@@ -202,8 +291,9 @@ const AboutPanel: React.FC = () => {
                 }
                 setUpdateState('available');
                 // 有更新时后台统计落后版本数（仅计数，不影响日志展示状态）。
-                // 优先用 CheckUpdate 返回的后端版本号，避免前端状态尚未就绪
                 void fetchVersionsBehind(status.currentVersion, status.latestVersion);
+                // 自动开始后台下载安装包，但绝不自动重启；下载完成后由用户明确授权重启安装。
+                void startDownload(status.downloadUrl);
             } else {
                 setLatestVersion(status.latestVersion || status.currentVersion);
                 setUpdateState('no-update');
@@ -218,7 +308,7 @@ const AboutPanel: React.FC = () => {
         } finally {
             offStage();
         }
-    }, []);
+    }, [startDownload]);
 
     // AI 升级摘要：把累积变更日志交给用户配置的快速模型流式总结。
     // 总览作为第一张卡插入版本卡片组（deck），生成时自动翻到该卡。
@@ -364,54 +454,8 @@ const AboutPanel: React.FC = () => {
     };
 
     const handleUpdate = useCallback(async () => {
-        if (!downloadURL) return;
-        setProgress({ bytesDownloaded: 0, bytesTotal: 0, percentage: 0, speedBps: 0 });
-        setDownloadMsg('');
-        setUpdateState('downloading');
-
-        let offProgress: (() => void) | undefined;
-        let offReady: (() => void) | undefined;
-
-        try {
-            offProgress = EventsOn('update-download-progress', (data: DownloadProgress) => {
-                // 带 bytesTotal 的是完整进度帧，直接替换；
-                // 只有 message/attempt 的重试提示帧不覆盖进度条（保留断点处的进度）
-                if (data.bytesTotal > 0) {
-                    setProgress(data);
-                }
-                if (data.message) {
-                    setDownloadMsg(data.message);
-                }
-            });
-            offReady = EventsOn('update-ready', () => {
-                setUpdateState('ready');
-            });
-
-            // @ts-ignore
-            const raw = await window.go?.main?.App?.DoUpdate?.(downloadURL);
-            if (raw) {
-                const result = typeof raw === 'string' ? JSON.parse(raw) : raw;
-                if (!result.ok) {
-                    setUpdateState('error');
-                    setErrorMsg(friendlyError(result.error || ''));
-                } else {
-                    // Wails event delivery can lag behind the RPC response. Mark ready
-                    // here as a fallback so the UI doesn't remain stuck at 100%.
-                    setProgress((prev) => ({
-                        ...prev,
-                        percentage: 100,
-                    }));
-                    setUpdateState('ready');
-                }
-            }
-        } catch (e: any) {
-            setUpdateState('error');
-            setErrorMsg(friendlyError(e.toString()));
-        } finally {
-            offProgress?.();
-            offReady?.();
-        }
-    }, [downloadURL]);
+        await startDownload();
+    }, [startDownload]);
 
     const pageRelease = useCallback((delta: number, total: number) => {
         setPageDirection(delta > 0 ? 'next' : 'prev');
@@ -534,7 +578,15 @@ const AboutPanel: React.FC = () => {
                     </div>
                 )}
                 {updateState === 'ready' && (
-                    <div style={styles.statusBannerOk}>下载完成，正在重启；启动后将自动准备数据库组件…</div>
+                    <div style={{ ...styles.statusBannerOk, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
+                        <span>新版本 {latestVersion} 已下载就绪，重启后完成安装（会关闭当前会话）</span>
+                        <button style={styles.updateBtn} onClick={handleApplyUpdate}>
+                            立即重启并更新
+                        </button>
+                    </div>
+                )}
+                {updateState === 'restarting' && (
+                    <div style={styles.statusBannerOk}>正在重启并安装更新，启动后将自动准备数据库组件…</div>
                 )}
                 {updateState === 'error' && (
                     <div style={{ ...styles.statusBannerError, flexDirection: 'column', alignItems: 'stretch', gap: 4 }}>
@@ -587,7 +639,7 @@ const AboutPanel: React.FC = () => {
                     const ver = r ? (r.tag_name.startsWith('v') ? r.tag_name.slice(1) : r.tag_name) : '';
                     const currentVer = currentVersion.startsWith('v') ? currentVersion.slice(1) : currentVersion;
                     const isCurrent = !!(r && currentVersion && currentVer === ver);
-                    const isNew = !!(r && updateState === 'available' && latestVersion === r.tag_name);
+                    const isNew = !!(r && (updateState === 'available' || updateState === 'ready') && latestVersion === r.tag_name);
                     const accentStyle = isSummaryCard || isCurrent
                         ? styles.releaseCardCurrent
                         : isNew
@@ -690,11 +742,17 @@ const AboutPanel: React.FC = () => {
                                                     <ReactMarkdown components={releaseMarkdownComponents}>{releaseBody}</ReactMarkdown>
                                                 </div>
                                             )}
-                                            {isNew && (
+                                            {isNew && (updateState === 'available' || updateState === 'ready') && (
                                                 <div style={styles.btnRow}>
-                                                    <button style={styles.updateBtn} onClick={handleUpdate} disabled={updateState !== 'available'}>
-                                                        更新并重启
-                                                    </button>
+                                                    {updateState === 'ready' ? (
+                                                        <button style={styles.updateBtn} onClick={handleApplyUpdate}>
+                                                            立即重启并更新
+                                                        </button>
+                                                    ) : (
+                                                        <button style={styles.updateBtn} onClick={handleUpdate} disabled={updateState !== 'available'}>
+                                                            下载更新
+                                                        </button>
+                                                    )}
                                                 </div>
                                             )}
                                         </div>

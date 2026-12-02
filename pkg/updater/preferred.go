@@ -15,13 +15,15 @@ import (
 
 const (
 	checkBudget          = 15 * time.Second
+	githubGraceWithIntra = 5 * time.Second
 	preferredAPIAttempts = 3
 	preferredRetryBase   = 400 * time.Millisecond
 )
 
-// CheckPreferred checks GitHub (and the configured intranet service in parallel
-// when base is non-empty). Whichever source succeeds first wins immediately; if
-// both fail, both underlying errors are returned for diagnosis.
+// CheckPreferred queries GitHub and the configured intranet service in parallel.
+// If GitHub succeeds first it wins immediately; if intranet succeeds first we
+// wait briefly (up to githubGraceWithIntra) for GitHub so a stale intranet
+// mirror never hides a newer GitHub release, then pick the higher version.
 func CheckPreferred(parent context.Context, current, base string, stage func(string)) (*UpdateStatus, error) {
 	return checkPreferred(parent, current, base, stage, CheckGitHubContext, CheckIntranetContext)
 }
@@ -42,37 +44,85 @@ func checkPreferred(parent context.Context, current, base string, stage func(str
 	}
 
 	type result struct {
-		source string
 		status *UpdateStatus
 		err    error
 	}
 	raceCtx, stopRace := context.WithCancel(ctx)
 	defer stopRace()
 
-	ch := make(chan result, 2)
+	ghCh := make(chan result, 1)
+	inCh := make(chan result, 1)
 	go func() {
 		status, err := github(raceCtx, current)
-		ch <- result{source: "github", status: status, err: err}
+		ghCh <- result{status: status, err: err}
 	}()
 	go func() {
 		status, err := intranet(raceCtx, base, current)
-		ch <- result{source: "intranet", status: status, err: err}
+		inCh <- result{status: status, err: err}
 	}()
 
-	var githubErr, intranetErr error
-	for i := 0; i < 2; i++ {
-		res := <-ch
-		if res.err == nil && res.status != nil {
-			stopRace()
-			return res.status, nil
+	var ghRes, inRes *result
+	var graceTimer *time.Timer
+	var graceCh <-chan time.Time
+	defer func() {
+		if graceTimer != nil {
+			graceTimer.Stop()
 		}
-		if res.source == "github" {
-			githubErr = res.err
-		} else {
-			intranetErr = res.err
+	}()
+
+	for ghRes == nil || inRes == nil {
+		select {
+		case r := <-ghCh:
+			ghRes = &r
+			if r.err == nil && r.status != nil {
+				if inRes != nil && inRes.err == nil && inRes.status != nil {
+					stopRace()
+					return pickNewerStatus(r.status, inRes.status), nil
+				}
+				// GitHub succeeded first: return immediately as primary source.
+				stopRace()
+				return r.status, nil
+			}
+			// GitHub failed; if intranet already succeeded, return intranet immediately.
+			if inRes != nil && inRes.err == nil && inRes.status != nil {
+				stopRace()
+				return inRes.status, nil
+			}
+		case r := <-inCh:
+			inRes = &r
+			if r.err == nil && r.status != nil {
+				if ghRes != nil {
+					if ghRes.err == nil && ghRes.status != nil {
+						stopRace()
+						return pickNewerStatus(ghRes.status, r.status), nil
+					}
+					stopRace()
+					return r.status, nil
+				}
+				// Intranet succeeded first: give GitHub a short grace window so a
+				// stale intranet mirror does not hide a newer GitHub release.
+				graceTimer = time.NewTimer(githubGraceWithIntra)
+				graceCh = graceTimer.C
+			}
+		case <-graceCh:
+			// GitHub didn't finish within grace window; use already-ready intranet result.
+			stopRace()
+			return inRes.status, nil
 		}
 	}
-	return nil, fmt.Errorf("GitHub 与内网服务均无法完成检查：GitHub: %v；内网: %w", githubErr, intranetErr)
+
+	return nil, fmt.Errorf("GitHub 与内网服务均无法完成检查：GitHub: %v；内网: %w", ghRes.err, inRes.err)
+}
+
+// pickNewerStatus returns whichever status advertises a higher version,
+// preferring GitHub on equal versions.
+func pickNewerStatus(gh, intra *UpdateStatus) *UpdateStatus {
+	ghVer := strings.TrimPrefix(gh.LatestVer, "v")
+	inVer := strings.TrimPrefix(intra.LatestVer, "v")
+	if compareVersions(inVer, ghVer) > 0 {
+		return intra
+	}
+	return gh
 }
 
 func CheckGitHubContext(ctx context.Context, current string) (*UpdateStatus, error) {
@@ -102,9 +152,9 @@ func checkGitHub(ctx context.Context, current, latestURL, historyURL string) (*U
 	return status, nil
 }
 
-// FetchPreferredHistory races GitHub and the configured intranet service in
-// parallel (when base is non-empty). History failure does not affect a
-// successful version check.
+// FetchPreferredHistory queries GitHub and the configured intranet service in
+// parallel, giving GitHub a brief grace window if intranet responds first so
+// newer release notes on GitHub are not hidden by a stale mirror.
 func FetchPreferredHistory(parent context.Context, base string) ([]ReleaseInfo, error) {
 	ctx, cancel := context.WithTimeout(parent, checkBudget)
 	defer cancel()
@@ -125,37 +175,64 @@ func FetchPreferredHistory(parent context.Context, base string) ([]ReleaseInfo, 
 	}
 
 	type histResult struct {
-		source   string
 		releases []ReleaseInfo
 		err      error
 	}
 	raceCtx, stopRace := context.WithCancel(ctx)
 	defer stopRace()
 
-	ch := make(chan histResult, 2)
+	ghCh := make(chan histResult, 1)
+	inCh := make(chan histResult, 1)
 	go func() {
 		rel, err := fetchGH(raceCtx)
-		ch <- histResult{source: "github", releases: rel, err: err}
+		ghCh <- histResult{releases: rel, err: err}
 	}()
 	go func() {
 		rel, err := IntranetHistoryContext(raceCtx, base)
-		ch <- histResult{source: "intranet", releases: rel, err: err}
+		inCh <- histResult{releases: rel, err: err}
 	}()
 
-	var githubErr, intranetErr error
-	for i := 0; i < 2; i++ {
-		res := <-ch
-		if res.err == nil {
-			stopRace()
-			return res.releases, nil
+	var ghRes, inRes *histResult
+	var graceTimer *time.Timer
+	var graceCh <-chan time.Time
+	defer func() {
+		if graceTimer != nil {
+			graceTimer.Stop()
 		}
-		if res.source == "github" {
-			githubErr = res.err
-		} else {
-			intranetErr = res.err
+	}()
+
+	for ghRes == nil || inRes == nil {
+		select {
+		case r := <-ghCh:
+			ghRes = &r
+			if r.err == nil {
+				stopRace()
+				return r.releases, nil
+			}
+			if inRes != nil && inRes.err == nil {
+				stopRace()
+				return inRes.releases, nil
+			}
+		case r := <-inCh:
+			inRes = &r
+			if r.err == nil {
+				if ghRes != nil {
+					if ghRes.err == nil {
+						stopRace()
+						return ghRes.releases, nil
+					}
+					stopRace()
+					return r.releases, nil
+				}
+				graceTimer = time.NewTimer(githubGraceWithIntra)
+				graceCh = graceTimer.C
+			}
+		case <-graceCh:
+			stopRace()
+			return inRes.releases, nil
 		}
 	}
-	return nil, fmt.Errorf("GitHub 与内网服务均无法加载版本日志：GitHub: %v；内网: %w", githubErr, intranetErr)
+	return nil, fmt.Errorf("GitHub 与内网服务均无法加载版本日志：GitHub: %v；内网: %w", ghRes.err, inRes.err)
 }
 
 func fetchJSONContext(ctx context.Context, endpoint string, out any) error {
