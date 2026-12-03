@@ -1,5 +1,6 @@
 @echo off
 setlocal EnableExtensions
+cd /d "%~dp0"
 
 :: ==============================
 :: OpsCopilot 启动脚本
@@ -32,7 +33,14 @@ if %errorlevel% neq 0 (
     exit /b 1
 )
 
+:: 清理上次 wails dev 残留的桌面端进程，避免无法覆盖 opscopilot-dev.exe
+taskkill /F /IM opscopilot-dev.exe >nul 2>nul
+
 :: 启动 Wails 开发模式
 wails dev
+if %errorlevel% neq 0 (
+    echo [ERROR] wails dev exited with code %errorlevel%.
+    pause
+)
 
 endlocal

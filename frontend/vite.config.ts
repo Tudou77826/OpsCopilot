@@ -38,6 +38,7 @@ export default defineConfig({
   // 固定 dev 端口 5174，避免与占用默认 5173 的其他项目（如 DTS-DEV）冲突，
   // 配合 wails.json frontend:dev:serverUrl 使用。
   server: {
+    host: '127.0.0.1',
     port: 5174,
     strictPort: true,
     watch: {

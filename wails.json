@@ -5,7 +5,7 @@
   "frontend:install": "npm --prefix ../frontend-shell ci && npm ci",
   "frontend:build": "npm run build",
   "frontend:dev:watcher": "npm run dev",
-  "frontend:dev:serverUrl": "http://localhost:5174",
+  "frontend:dev:serverUrl": "http://127.0.0.1:5174",
   "author": {
     "name": "张轶渤",
     "email": "5217606+zhang_yibo@user.noreply.gitee.com"
