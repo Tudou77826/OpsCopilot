@@ -52,3 +52,73 @@ describe('CommandGrid context menu broadcast (#76)', () => {
         expect(screen.getByText('删除')).toBeTruthy();
     });
 });
+
+describe('CommandGrid toolbar & badges', () => {
+    it('cycles density between comfortable, spacious, and compact and persists it', () => {
+        localStorage.removeItem('opscopilot-quickcmd-density');
+        render(
+            <CommandGrid
+                commands={commands}
+                onExecute={vi.fn()}
+                onEdit={vi.fn()}
+                onDelete={vi.fn()}
+                onAdd={vi.fn()}
+                searchQuery=""
+                onSearchChange={vi.fn()}
+                onReorder={vi.fn()}
+            />,
+        );
+        const btn = screen.getByTestId('command-density-btn');
+        const grid = screen.getByTestId('command-grid');
+        expect(btn.textContent).toContain('标准');
+        expect(grid.getAttribute('data-density')).toBe('comfortable');
+
+        fireEvent.click(btn);
+        expect(btn.textContent).toContain('宽松');
+        expect(grid.getAttribute('data-density')).toBe('spacious');
+        expect(localStorage.getItem('opscopilot-quickcmd-density')).toBe('spacious');
+
+        fireEvent.click(btn);
+        expect(btn.textContent).toContain('紧凑');
+        expect(grid.getAttribute('data-density')).toBe('compact');
+        expect(localStorage.getItem('opscopilot-quickcmd-density')).toBe('compact');
+    });
+
+    it('renders clear search button when searchQuery is non-empty', () => {
+        const onSearchChange = vi.fn();
+        render(
+            <CommandGrid
+                commands={[commands[0]]}
+                onExecute={vi.fn()}
+                onEdit={vi.fn()}
+                onDelete={vi.fn()}
+                onAdd={vi.fn()}
+                searchQuery="重启"
+                onSearchChange={onSearchChange}
+                onReorder={vi.fn()}
+            />,
+        );
+        fireEvent.click(screen.getByLabelText('清空搜索'));
+        expect(onSearchChange).toHaveBeenCalledWith('');
+    });
+
+    it('renders a terminal icon on each command card and a variable indicator when useVariables is true', () => {
+        const varCmds: QuickCommand[] = [
+            { id: 'v1', name: '部署服务', content: 'deploy {{env}}', group: '默认', useVariables: true },
+        ];
+        render(
+            <CommandGrid
+                commands={varCmds}
+                onExecute={vi.fn()}
+                onEdit={vi.fn()}
+                onDelete={vi.fn()}
+                onAdd={vi.fn()}
+                searchQuery=""
+                onSearchChange={vi.fn()}
+                onReorder={vi.fn()}
+            />,
+        );
+        expect(screen.getByTestId('command-card-v1').querySelector('svg')).toBeTruthy();
+        expect(screen.getByTitle('含变量模板')).toBeTruthy();
+    });
+});

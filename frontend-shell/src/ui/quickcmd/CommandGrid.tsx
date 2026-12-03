@@ -1,6 +1,25 @@
 import React, { useState, useEffect } from 'react';
 import { QuickCommand } from '../ports';
 import { confirmDialog } from '../feedback/ConfirmDialog';
+import './CommandGrid.css';
+
+export type CommandGridDensity = 'compact' | 'comfortable' | 'spacious';
+
+const DENSITY_STORAGE_KEY = 'opscopilot-quickcmd-density';
+const DENSITY_ORDER: CommandGridDensity[] = ['compact', 'comfortable', 'spacious'];
+const DENSITY_LABEL: Record<CommandGridDensity, string> = {
+    compact: '紧凑',
+    comfortable: '标准',
+    spacious: '宽松',
+};
+
+function readStoredDensity(): CommandGridDensity {
+    try {
+        const v = localStorage.getItem(DENSITY_STORAGE_KEY);
+        if (v === 'compact' || v === 'comfortable' || v === 'spacious') return v;
+    } catch { /* ignore */ }
+    return 'comfortable';
+}
 
 interface CommandGridProps {
     commands: QuickCommand[];
@@ -8,7 +27,7 @@ interface CommandGridProps {
     onEdit: (command: QuickCommand) => void;
     onDelete: (id: string) => void;
     onAdd: () => void;
-    /** 传入时在「+ 添加」后多出一个「导入」块。宿主未提供导入能力时不传（入口自动消失）。 */
+    /** 传入时在顶部工具栏显示「导入」按钮。宿主未提供导入能力时不传（入口自动消失）。 */
     onImport?: () => void;
     /** 广播执行：右键菜单出现「发送广播」项。宿主未提供广播能力时不传（菜单项自动消失）。 */
     onBroadcast?: (content: string, commandId?: string) => void;
@@ -20,15 +39,31 @@ interface CommandGridProps {
 }
 
 const CommandGrid: React.FC<CommandGridProps> = ({
-    commands, onExecute, onEdit, onDelete, onAdd, onImport, onBroadcast, searchQuery, onSearchChange, onReorder,
+    commands,
+    onExecute,
+    onEdit,
+    onDelete,
+    onAdd,
+    onImport,
+    onBroadcast,
+    searchQuery,
+    onSearchChange,
+    onReorder,
 }) => {
     const [contextMenu, setContextMenu] = useState<{ x: number; y: number; cmdId: string } | null>(null);
-    const [hoveredId, setHoveredId] = useState<string | null>(null);
-    const [hoveredMenuItem, setHoveredMenuItem] = useState<number | null>(null);
+    const [density, setDensity] = useState<CommandGridDensity>(readStoredDensity);
     const searchInputRef = React.useRef<HTMLInputElement>(null);
 
+    const trimmedQuery = searchQuery.trim();
+
+    const cycleDensity = () => {
+        const next = DENSITY_ORDER[(DENSITY_ORDER.indexOf(density) + 1) % DENSITY_ORDER.length];
+        setDensity(next);
+        try { localStorage.setItem(DENSITY_STORAGE_KEY, next); } catch { /* ignore */ }
+    };
+
     // 拖拽排序：搜索过滤时顺序意义不明确，禁用；只有一张卡时无意义，也禁用
-    const canReorder = commands.length > 1 && !searchQuery.trim();
+    const canReorder = commands.length > 1 && !trimmedQuery;
     const [dragId, setDragId] = useState<string | null>(null);
     const [dropHint, setDropHint] = useState<{ id: string; before: boolean } | null>(null);
 
@@ -56,128 +91,202 @@ const CommandGrid: React.FC<CommandGridProps> = ({
 
     return (
         <>
-            <div style={styles.grid} data-testid="command-grid">
-                {/* 搜索卡片：与命令卡片同 flow 的第一个元素，外观接近普通卡片（不抢眼）。
-                    在当前分组内按 name/content 过滤（issue #56）。 */}
-                <div
-                    style={styles.searchCard}
-                    data-testid="command-search"
-                    onClick={(e) => {
-                        e.stopPropagation();
-                        searchInputRef.current?.focus();
-                    }}
-                >
-                    <span style={styles.searchIcon} aria-hidden>🔍</span>
-                    <input
-                        ref={searchInputRef}
-                        style={styles.searchInput}
-                        value={searchQuery}
-                        onChange={(e) => onSearchChange(e.target.value)}
-                        placeholder=""
-                        aria-label="搜索快捷命令"
-                        onClick={(e) => e.stopPropagation()}
-                    />
-                </div>
-                {commands.map(cmd => {
-                    const isHovered = hoveredId === cmd.id;
-                    const isDragging = dragId === cmd.id;
-                    const isDropTarget = dropHint?.id === cmd.id;
-                    return (
-                        <div
-                            key={cmd.id}
-                            style={{
-                                ...styles.card,
-                                backgroundColor: isHovered ? 'var(--bg-elevated)' : 'var(--bg-primary)',
-                                borderColor: isHovered ? 'var(--border)' : 'var(--bg-elevated)',
-                                color: isHovered ? 'var(--text-primary)' : 'var(--text-tertiary)',
-                                // 光标保持普通指针：点击执行才是主操作，拖拽排序只是偶发能力，
-                                // 不能用 grab 光标喧宾夺主（真正拖动时浏览器原生 DnD 会接管光标）
-                                cursor: 'pointer',
-                                opacity: isDragging ? 0.35 : undefined,
-                                // 插入位置指示：目标卡左/右缘一条主题色竖线，不挤动布局
-                                boxShadow: isDropTarget
-                                    ? (dropHint!.before ? 'inset 3px 0 0 var(--accent)' : 'inset -3px 0 0 var(--accent)')
-                                    : undefined,
-                            }}
-                            draggable={canReorder}
-                            onDragStart={(e) => {
-                                setDragId(cmd.id);
-                                e.dataTransfer.effectAllowed = 'move';
-                                // WebView2 要求 dataTransfer 有数据才允许 drop
-                                e.dataTransfer.setData('text/plain', cmd.id);
-                            }}
-                            onDragEnd={() => { setDragId(null); setDropHint(null); }}
-                            onDragOver={(e) => {
-                                if (!dragId || dragId === cmd.id) return;
-                                e.preventDefault();
-                                e.dataTransfer.dropEffect = 'move';
-                                const rect = e.currentTarget.getBoundingClientRect();
-                                setDropHint({ id: cmd.id, before: e.clientX - rect.left < rect.width / 2 });
-                            }}
-                            onDragLeave={() => {
-                                if (dropHint?.id === cmd.id) setDropHint(null);
-                            }}
-                            onDrop={(e) => {
-                                e.preventDefault();
-                                if (dropHint?.id === cmd.id) commitReorder(dropHint);
-                                setDragId(null);
-                                setDropHint(null);
-                            }}
-                            onClick={() => cmd.useVariables ? onExecute(cmd.content, cmd.id, true) : onExecute(cmd.content, cmd.id)}
-                            onContextMenu={(e) => {
-                                e.preventDefault();
-                                setContextMenu({ x: e.clientX, y: e.clientY, cmdId: cmd.id });
-                            }}
-                            onMouseEnter={() => setHoveredId(cmd.id)}
-                            onMouseLeave={() => setHoveredId(null)}
-                            title={cmd.content}
-                            data-testid={`command-card-${cmd.id}`}
-                        >
-                            {cmd.name}
-                        </div>
-                    );
-                })}
-                <div
-                    style={styles.addCard}
-                    onClick={onAdd}
-                    data-testid="command-add-btn"
-                >
-                    + 添加
-                </div>
-                {onImport && (
+            <div className="oc-quickcmd-main">
+                {/* 顶部紧凑工具栏：搜索 / 条数 / 导入 / 添加，固定不随命令列表滚走 */}
+                <div className="oc-quickcmd-toolbar">
                     <div
-                        style={styles.addCard}
-                        onClick={onImport}
-                        title="从本机 Xshell 导入快捷命令"
-                        data-testid="command-import-btn"
+                        className="oc-quickcmd-search"
+                        data-testid="command-search"
+                        onClick={(e) => {
+                            e.stopPropagation();
+                            searchInputRef.current?.focus();
+                        }}
                     >
-                        导入
+                        <span className="oc-quickcmd-search-icon" aria-hidden>
+                            <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
+                                <circle cx="7" cy="7" r="4.8" />
+                                <line x1="10.6" y1="10.6" x2="14" y2="14" />
+                            </svg>
+                        </span>
+                        <input
+                            ref={searchInputRef}
+                            className="oc-quickcmd-search-input"
+                            value={searchQuery}
+                            onChange={(e) => onSearchChange(e.target.value)}
+                            placeholder="筛选命令..."
+                            aria-label="搜索快捷命令"
+                            onClick={(e) => e.stopPropagation()}
+                        />
+                        {searchQuery && (
+                            <button
+                                type="button"
+                                className="oc-quickcmd-search-clear"
+                                aria-label="清空搜索"
+                                title="清空搜索"
+                                onClick={(e) => {
+                                    e.stopPropagation();
+                                    onSearchChange('');
+                                    searchInputRef.current?.focus();
+                                }}
+                            >
+                                ×
+                            </button>
+                        )}
                     </div>
-                )}
+
+                    <div className="oc-quickcmd-actions">
+                        <button
+                            type="button"
+                            className="oc-quickcmd-tool-btn"
+                            onClick={cycleDensity}
+                            title={`当前密度：${DENSITY_LABEL[density]}（点击切换：紧凑 / 标准 / 宽松）`}
+                            aria-label={`切换显示密度，当前${DENSITY_LABEL[density]}`}
+                            data-testid="command-density-btn"
+                        >
+                            <svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" aria-hidden>
+                                <rect x="2" y="2.5" width="4.5" height="4.5" rx="1" />
+                                <rect x="9.5" y="2.5" width="4.5" height="4.5" rx="1" />
+                                <rect x="2" y="9" width="4.5" height="4.5" rx="1" />
+                                <rect x="9.5" y="9" width="4.5" height="4.5" rx="1" />
+                            </svg>
+                            <span>{DENSITY_LABEL[density]}</span>
+                        </button>
+                        {onImport && (
+                            <button
+                                type="button"
+                                className="oc-quickcmd-tool-btn"
+                                onClick={onImport}
+                                title="从本机 Xshell 导入快捷命令"
+                                data-testid="command-import-btn"
+                            >
+                                导入
+                            </button>
+                        )}
+                        <button
+                            type="button"
+                            className="oc-quickcmd-tool-btn oc-quickcmd-tool-btn--add"
+                            onClick={onAdd}
+                            data-testid="command-add-btn"
+                        >
+                            + 添加
+                        </button>
+                    </div>
+                </div>
+
+                {/* 命令网格区：等宽自适应列对齐，长列表在内部平滑滚动 */}
+                <div className="oc-quickcmd-grid-scroll" data-testid="command-grid" data-density={density}>
+                    {commands.length > 0 ? (
+                        <div className={`oc-quickcmd-grid${density !== 'comfortable' ? ` oc-quickcmd-grid--${density}` : ''}`}>
+                            {commands.map(cmd => {
+                                const isDragging = dragId === cmd.id;
+                                const isDropTarget = dropHint?.id === cmd.id;
+                                const cardClass = [
+                                    'oc-quickcmd-card',
+                                    isDragging ? 'oc-quickcmd-card--dragging' : '',
+                                    isDropTarget
+                                        ? (dropHint!.before ? 'oc-quickcmd-card--drop-before' : 'oc-quickcmd-card--drop-after')
+                                        : '',
+                                ].filter(Boolean).join(' ');
+
+                                return (
+                                    <div
+                                        key={cmd.id}
+                                        className={cardClass}
+                                        draggable={canReorder}
+                                        onDragStart={(e) => {
+                                            setDragId(cmd.id);
+                                            e.dataTransfer.effectAllowed = 'move';
+                                            // WebView2 要求 dataTransfer 有数据才允许 drop
+                                            e.dataTransfer.setData('text/plain', cmd.id);
+                                        }}
+                                        onDragEnd={() => { setDragId(null); setDropHint(null); }}
+                                        onDragOver={(e) => {
+                                            if (!dragId || dragId === cmd.id) return;
+                                            e.preventDefault();
+                                            e.dataTransfer.dropEffect = 'move';
+                                            const rect = e.currentTarget.getBoundingClientRect();
+                                            setDropHint({ id: cmd.id, before: e.clientX - rect.left < rect.width / 2 });
+                                        }}
+                                        onDragLeave={() => {
+                                            if (dropHint?.id === cmd.id) setDropHint(null);
+                                        }}
+                                        onDrop={(e) => {
+                                            e.preventDefault();
+                                            if (dropHint?.id === cmd.id) commitReorder(dropHint);
+                                            setDragId(null);
+                                            setDropHint(null);
+                                        }}
+                                        onClick={() => cmd.useVariables ? onExecute(cmd.content, cmd.id, true) : onExecute(cmd.content, cmd.id)}
+                                        onContextMenu={(e) => {
+                                            e.preventDefault();
+                                            setContextMenu({ x: e.clientX, y: e.clientY, cmdId: cmd.id });
+                                        }}
+                                        title={cmd.content}
+                                        data-testid={`command-card-${cmd.id}`}
+                                    >
+                                        <span className="oc-quickcmd-card-icon" aria-hidden>
+                                            <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
+                                                <polyline points="3 4.5 7 8 3 11.5" />
+                                                <line x1="8.5" y1="11.5" x2="13" y2="11.5" />
+                                            </svg>
+                                        </span>
+                                        <span className="oc-quickcmd-card-name">{cmd.name}</span>
+                                        {cmd.useVariables && (
+                                            <span className="oc-quickcmd-card-var" title="含变量模板" aria-hidden>
+                                                {'{}'}
+                                            </span>
+                                        )}
+                                    </div>
+                                );
+                            })}
+                        </div>
+                    ) : (
+                        <div className="oc-quickcmd-empty">
+                            {trimmedQuery ? (
+                                <>
+                                    <span>未找到匹配「{trimmedQuery}」的命令</span>
+                                    <button
+                                        type="button"
+                                        className="oc-quickcmd-empty-btn"
+                                        onClick={() => onSearchChange('')}
+                                    >
+                                        清空筛选
+                                    </button>
+                                </>
+                            ) : (
+                                <>
+                                    <span>当前分组暂无快捷命令</span>
+                                    <button
+                                        type="button"
+                                        className="oc-quickcmd-empty-btn"
+                                        onClick={onAdd}
+                                    >
+                                        + 添加一条
+                                    </button>
+                                </>
+                            )}
+                        </div>
+                    )}
+                </div>
             </div>
 
             {contextMenu && (
                 <>
-                    <div style={styles.backdrop} onClick={() => setContextMenu(null)} />
+                    <div className="oc-quickcmd-backdrop" onClick={() => setContextMenu(null)} />
                     {(() => {
                         // 边界感知定位：菜单出现在指针处，但整体限制在视口内，
                         // 靠近屏幕底部/右缘时向上/向左收，避免弹出可视区外。
-                        const MENU_W = 100;
+                        const MENU_W = 104;
                         const command = commands.find(cmd => cmd.id === contextMenu.cmdId);
                         const broadcast = command && !command.useVariables ? onBroadcast : undefined;
                         const MENU_H = broadcast ? 100 : 70;
                         const top = Math.max(8, Math.min(contextMenu.y, window.innerHeight - MENU_H - 8));
                         const left = Math.max(8, Math.min(contextMenu.x, window.innerWidth - MENU_W - 8));
-                        // 有广播能力时菜单项整体下移一位：发送广播、编辑、删除
-                        const editIdx = broadcast ? 1 : 0;
-                        const deleteIdx = editIdx + 1;
                         return (
-                            <div style={{ ...styles.menu, top, left }} data-testid="command-context-menu">
+                            <div className="oc-quickcmd-menu" style={{ top, left }} data-testid="command-context-menu">
                                 {broadcast && (
                                     <div
-                                        style={hoveredMenuItem === 0 ? { ...styles.menuItem, ...styles.menuItemHover } : styles.menuItem}
-                                        onMouseEnter={() => setHoveredMenuItem(0)}
-                                        onMouseLeave={() => setHoveredMenuItem(null)}
+                                        className="oc-quickcmd-menu-item"
                                         onClick={() => {
                                             const cmd = commands.find(c => c.id === contextMenu.cmdId);
                                             if (cmd) broadcast(cmd.content, cmd.id);
@@ -188,9 +297,7 @@ const CommandGrid: React.FC<CommandGridProps> = ({
                                     </div>
                                 )}
                                 <div
-                                    style={hoveredMenuItem === editIdx ? { ...styles.menuItem, ...styles.menuItemHover } : styles.menuItem}
-                                    onMouseEnter={() => setHoveredMenuItem(editIdx)}
-                                    onMouseLeave={() => setHoveredMenuItem(null)}
+                                    className="oc-quickcmd-menu-item"
                                     onClick={() => {
                                         const cmd = commands.find(c => c.id === contextMenu.cmdId);
                                         if (cmd) onEdit(cmd);
@@ -200,12 +307,7 @@ const CommandGrid: React.FC<CommandGridProps> = ({
                                     编辑
                                 </div>
                                 <div
-                                    style={{
-                                        ...(hoveredMenuItem === deleteIdx ? { ...styles.menuItem, ...styles.menuItemHover } : styles.menuItem),
-                                        color: 'var(--severity-danger)',
-                                    }}
-                                    onMouseEnter={() => setHoveredMenuItem(deleteIdx)}
-                                    onMouseLeave={() => setHoveredMenuItem(null)}
+                                    className="oc-quickcmd-menu-item oc-quickcmd-menu-item--danger"
                                     onClick={async () => {
                                         const cmd = commands.find(c => c.id === contextMenu.cmdId);
                                         setContextMenu(null);
@@ -228,113 +330,6 @@ const CommandGrid: React.FC<CommandGridProps> = ({
             )}
         </>
     );
-};
-
-const styles = {
-    grid: {
-        display: 'flex',
-        flexWrap: 'wrap' as const,
-        gap: '5px',
-        padding: '10px 12px',
-        overflowY: 'auto' as const,
-        flexGrow: 1,
-        flexShrink: 1,
-        minWidth: 0,
-        // 滚动边界由外层面板高度决定（面板可拖拽调高），
-        // 这里不再写死 180px 上限，改为允许在 flex 布局中收缩
-        minHeight: 0,
-        alignContent: 'flex-start',
-    },
-    card: {
-        padding: '4px 10px',
-        borderRadius: 'var(--radius-sm)',
-        cursor: 'pointer',
-        border: '1px solid var(--bg-elevated)',
-        fontSize: '12px',
-        color: 'var(--text-tertiary)',
-        backgroundColor: 'var(--bg-primary)',
-        whiteSpace: 'nowrap' as const,
-        overflow: 'hidden' as const,
-        textOverflow: 'ellipsis',
-        userSelect: 'none' as const,
-        flex: '0 0 auto',
-        maxWidth: '140px',
-        transition: 'background-color 0.2s, border-color 0.2s, color 0.2s',
-    },
-    addCard: {
-        padding: '4px 10px',
-        borderRadius: 'var(--radius-sm)',
-        cursor: 'pointer',
-        border: '1px dashed var(--border)',
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'center',
-        color: 'var(--text-disabled)',
-        fontSize: '12px',
-        backgroundColor: 'transparent',
-        flex: '0 0 auto',
-        transition: 'border-color 0.2s, color 0.2s',
-    },
-    // 搜索卡片：刻意做成与命令卡片近似的样式（同 padding/border/radius/字号），
-    // 与命令流融为一体、不抢眼（issue #56）。内部是 🔍 + 透明输入框。
-    // 输入框宽度收紧到与一个普通命令卡片相近，避免它比其它卡片长出一截而扎眼。
-    searchCard: {
-        padding: '4px 8px',
-        borderRadius: 'var(--radius-sm)',
-        cursor: 'text',
-        border: '1px solid var(--bg-elevated)',
-        display: 'flex',
-        alignItems: 'center',
-        gap: '4px',
-        fontSize: '12px',
-        backgroundColor: 'var(--bg-primary)',
-        color: 'var(--text-tertiary)',
-        userSelect: 'none' as const,
-        flex: '0 0 auto',
-        transition: 'border-color 0.2s, color 0.2s',
-    },
-    searchIcon: {
-        fontSize: '11px',
-        color: 'var(--text-disabled)',
-        flexShrink: 0,
-        lineHeight: 1,
-    },
-    searchInput: {
-        border: 'none',
-        outline: 'none',
-        backgroundColor: 'transparent',
-        color: 'var(--text-primary)',
-        fontSize: '12px',
-        padding: '0',
-        margin: '0',
-        width: '48px',
-        fontFamily: 'inherit',
-    },
-    backdrop: {
-        position: 'fixed' as const,
-        top: 0, left: 0, right: 0, bottom: 0,
-        zIndex: 998,
-    },
-    menu: {
-        position: 'fixed' as const,
-        backgroundColor: 'var(--bg-secondary)',
-        border: '1px solid var(--border)',
-        boxShadow: '0 4px 16px var(--shadow)',
-        borderRadius: 'var(--radius-md)',
-        zIndex: 999,
-        minWidth: '90px',
-        padding: '4px 0',
-    },
-    menuItem: {
-        padding: '6px 12px',
-        cursor: 'pointer',
-        fontSize: '11px',
-        color: 'var(--text-secondary)',
-        transition: 'background-color 0.15s',
-    },
-    menuItemHover: {
-        backgroundColor: 'var(--bg-elevated)',
-    },
 };
 
 export default CommandGrid;
