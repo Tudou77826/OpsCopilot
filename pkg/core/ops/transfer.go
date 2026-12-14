@@ -184,7 +184,7 @@ func (m *Manager) Download(serverName, remotePath string, opts DownloadOptions) 
 	}
 	defer localFile.Close()
 
-	written, err := copyWithProgress(downloadContext(opts.Context), localFile, io.LimitReader(remoteFile, int64(maxBytes)), fileSize, opts.Progress)
+	written, err := copyWithLimit(downloadContext(opts.Context), localFile, remoteFile, fileSize, int64(maxBytes), opts.Progress)
 	if err != nil {
 		os.Remove(localPath)
 		return nil, fmt.Errorf("下载文件失败: %w", err)
@@ -365,12 +365,114 @@ func sftpBackupFile(client *sftp.Client, src string, dst string) error {
 	return err
 }
 
-// copyWithProgress 带取消与进度回调的拷贝：进度按字节步进节流（约每 128KB
-// 一次），拷贝正常结束后补发一次终值；ctx 每轮读取前检查，取消即中止。
-// progress 为 nil 时不做进度节流，其余语义不变。
+type concurrentReaderFrom interface {
+	ReadFromWithConcurrency(r io.Reader, concurrency int) (int64, error)
+}
+
+type opsProgressReader struct {
+	ctx      context.Context
+	r        io.Reader
+	total    int64
+	done     int64
+	last     int64
+	progress func(done, total int64)
+}
+
+func (pr *opsProgressReader) Read(p []byte) (int, error) {
+	if err := pr.ctx.Err(); err != nil {
+		return 0, err
+	}
+	n, err := pr.r.Read(p)
+	if n > 0 {
+		pr.done += int64(n)
+		if pr.progress != nil && pr.done-pr.last >= 128*1024 {
+			pr.progress(pr.done, pr.total)
+			pr.last = pr.done
+		}
+	}
+	return n, err
+}
+
+type opsProgressWriter struct {
+	ctx      context.Context
+	w        io.Writer
+	total    int64
+	limit    int64 // > 0 时强制限制最大写入字节数
+	done     int64
+	last     int64
+	progress func(done, total int64)
+}
+
+func (pw *opsProgressWriter) Write(p []byte) (int, error) {
+	if err := pw.ctx.Err(); err != nil {
+		return 0, err
+	}
+	chunk := p
+	truncated := false
+	if pw.limit > 0 && pw.done+int64(len(chunk)) > pw.limit {
+		remain := pw.limit - pw.done
+		if remain <= 0 {
+			return 0, fmt.Errorf("文件下载超过限制 %d 字节", pw.limit)
+		}
+		chunk = chunk[:remain]
+		truncated = true
+	}
+	n, err := pw.w.Write(chunk)
+	if n > 0 {
+		pw.done += int64(n)
+		if pw.progress != nil && pw.done-pw.last >= 128*1024 {
+			pw.progress(pw.done, pw.total)
+			pw.last = pw.done
+		}
+	}
+	if err != nil {
+		return n, err
+	}
+	if truncated {
+		return n, fmt.Errorf("文件下载超过限制 %d 字节", pw.limit)
+	}
+	return n, nil
+}
+
+// copyWithProgress 带取消与进度回调的拷贝：优先复用 SFTP 的 ReadFromWithConcurrency / WriteTo
+// 并发流水线，进度按字节步进节流（约每 128KB 一次），拷贝正常结束后补发一次终值。
 func copyWithProgress(ctx context.Context, dst io.Writer, src io.Reader, total int64, progress func(done, total int64)) (int64, error) {
-	buf := make([]byte, 32*1024)
+	return copyWithLimit(ctx, dst, src, total, 0, progress)
+}
+
+func copyWithLimit(ctx context.Context, dst io.Writer, src io.Reader, total, limit int64, progress func(done, total int64)) (int64, error) {
+	if err := ctx.Err(); err != nil {
+		return 0, err
+	}
+	if limit == 0 {
+		if rf, ok := dst.(concurrentReaderFrom); ok {
+			pr := &opsProgressReader{ctx: ctx, r: src, total: total, progress: progress}
+			n, err := rf.ReadFromWithConcurrency(pr, 0)
+			if err != nil {
+				return n, err
+			}
+			if progress != nil {
+				progress(n, total)
+			}
+			return n, nil
+		}
+	}
+	if wt, ok := src.(io.WriterTo); ok {
+		pw := &opsProgressWriter{ctx: ctx, w: dst, total: total, limit: limit, progress: progress}
+		n, err := wt.WriteTo(pw)
+		if err != nil {
+			return n, err
+		}
+		if progress != nil {
+			progress(n, total)
+		}
+		return n, nil
+	}
+	buf := make([]byte, 256*1024)
 	var done, last int64
+	if limit > 0 {
+		src = io.LimitReader(src, limit)
+	}
 	for {
 		if err := ctx.Err(); err != nil {
 			return done, err

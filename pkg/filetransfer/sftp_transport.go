@@ -369,7 +369,7 @@ func DialSFTP(ctx context.Context, client *ssh.Client, timeout time.Duration) (*
 	}
 	done := make(chan dialResult, 1)
 	go func() {
-		c, err := sftp.NewClientPipe(rd, wr)
+		c, err := sftp.NewClientPipe(rd, wr, sftp.UseConcurrentWrites(true))
 		done <- dialResult{client: c, err: err}
 	}()
 

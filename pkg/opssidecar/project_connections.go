@@ -667,7 +667,7 @@ func dialProjectSSHAndSFTP(ctx context.Context, target resolvedDialHop, bastion 
 		}
 		return nil, err
 	}
-	sftpClient, err := sftp.NewClient(targetClient)
+	sftpClient, err := sftp.NewClient(targetClient, sftp.UseConcurrentWrites(true))
 	if err != nil {
 		_ = targetClient.Close()
 		if bastionClient != nil {

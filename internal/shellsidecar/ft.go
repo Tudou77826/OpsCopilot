@@ -9,7 +9,6 @@ import (
 	"sort"
 	"strings"
 	"sync"
-	"time"
 
 	"github.com/pkg/sftp"
 
@@ -400,7 +399,7 @@ func (s *FTService) Upload(terminalID, localPath, remotePath string) *ftEnvelope
 			return err
 		}
 		defer dst.Close()
-		_, err = copyFT(ctx, dst, src, info.Size(), progress)
+		_, err = filetransfer.CopyWithProgress(ctx, dst, src, info.Size(), progress)
 		return err
 	})
 	return &ftEnvelope{OK: true, TaskID: taskID}
@@ -435,7 +434,7 @@ func (s *FTService) Download(terminalID, remotePath, localPath string) *ftEnvelo
 			return err
 		}
 		defer dst.Close()
-		_, err = copyFT(ctx, dst, src, info.Size(), progress)
+		_, err = filetransfer.CopyWithProgress(ctx, dst, src, info.Size(), progress)
 		return err
 	})
 	return &ftEnvelope{OK: true, TaskID: taskID}
@@ -562,47 +561,6 @@ func (s *FTService) notifyDone(taskID, termID string, ok, cancelled bool, messag
 		"message":   message,
 		"bytes":     bytes,
 	})
-}
-
-// copyFT 带取消与节流进度的拷贝（对齐 pkg/filetransfer copyWithProgress 语义；
-// 该函数未导出，sidecar 侧实现同节奏：200ms 节流 + EOF 终报 + ctx 取消）。
-func copyFT(ctx context.Context, dst io.Writer, src io.Reader, total int64, progress func(filetransfer.Progress)) (int64, error) {
-	buf := make([]byte, 128*1024)
-	var done int64
-	start := time.Now()
-	last := start
-	report := func(force bool) {
-		if !force && time.Since(last) < 200*time.Millisecond {
-			return
-		}
-		secs := time.Since(start).Seconds()
-		var speed int64
-		if secs > 0 {
-			speed = int64(float64(done) / secs)
-		}
-		progress(filetransfer.Progress{BytesDone: done, BytesTotal: total, SpeedBps: speed, Step: ""})
-		last = time.Now()
-	}
-	for {
-		if err := ctx.Err(); err != nil {
-			return done, fmt.Errorf("传输已取消")
-		}
-		n, rerr := src.Read(buf)
-		if n > 0 {
-			if _, werr := dst.Write(buf[:n]); werr != nil {
-				return done, werr
-			}
-			done += int64(n)
-			report(false)
-		}
-		if rerr == io.EOF {
-			report(true)
-			return done, nil
-		}
-		if rerr != nil {
-			return done, rerr
-		}
-	}
 }
 
 func remoteEntry(dir string, info os.FileInfo) filetransfer.Entry {

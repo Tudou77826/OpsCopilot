@@ -225,7 +225,7 @@ func (h *ftHub) run(id, target string, slot chan struct{}, ctx context.Context, 
 	})
 }
 
-// throttledProgress 100ms 节流 + 速度计算（对齐 ops 前端的进度展示节奏）。
+// throttledProgress 100ms 节流 + 速率兜底（底层已做 EMA 平滑，仅在 SpeedBps<=0 时兜底计算）。
 func (h *ftHub) throttledProgress(id, target string) func(filetransfer.Progress) {
 	var mu sync.Mutex
 	var last time.Time
@@ -234,12 +234,13 @@ func (h *ftHub) throttledProgress(id, target string) func(filetransfer.Progress)
 		mu.Lock()
 		defer mu.Unlock()
 		now := time.Now()
-		if p.Step == "" && now.Sub(last) < 100*time.Millisecond {
+		isFinal := p.BytesTotal > 0 && p.BytesDone >= p.BytesTotal
+		if p.Step == "" && !isFinal && now.Sub(last) < 100*time.Millisecond {
 			return
 		}
-		if p.Step == "" && lastBytes > 0 {
+		if p.Step == "" && p.SpeedBps <= 0 && lastBytes > 0 {
 			if dt := now.Sub(last).Seconds(); dt > 0 {
-				p.SpeedBps = int64(float64(p.BytesDone-lastBytes)/dt) | p.SpeedBps
+				p.SpeedBps = int64(float64(p.BytesDone-lastBytes) / dt)
 			}
 		}
 		last, lastBytes = now, p.BytesDone
