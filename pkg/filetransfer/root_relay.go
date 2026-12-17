@@ -1,6 +1,7 @@
 package filetransfer
 
 import (
+	"bytes"
 	"context"
 	"crypto/md5"
 	"encoding/base64"
@@ -68,6 +69,7 @@ type RootRelayTransport struct {
 	rootPassword string
 	loginUser    string // login username, used to chown relay directory for SCP access
 	skipRelay    bool   // when true, skip SFTP/SCP/relay-dir and go directly to base64
+	useExec      bool   // when true, run stateless non-PTY SSH exec commands (no su, no PTY wrapping)
 
 	mu         sync.Mutex
 	shell      *rootShellSession // cached su session, nil if not yet created
@@ -80,6 +82,16 @@ func NewRootRelayTransport(client *ssh.Client, rootPassword string, loginUser st
 		sshClient:    client,
 		rootPassword: rootPassword,
 		loginUser:    loginUser,
+	}
+}
+
+// NewExecShellTransport creates a stateless shell FS transport that runs each
+// command over a clean non-PTY SSH exec channel (no su, no 80-col PTY wrapping,
+// no MOTD/prompt noise, real exit status).
+func NewExecShellTransport(client *ssh.Client) *RootRelayTransport {
+	return &RootRelayTransport{
+		sshClient: client,
+		useExec:   true,
 	}
 }
 
@@ -313,6 +325,9 @@ func (t *RootRelayTransport) invalidateSession(expected *rootShellSession) {
 // runAsRoot executes a single command as root using a persistent su session.
 // If the session is dead, it is invalidated and a fresh one is created on the next call.
 func (t *RootRelayTransport) runAsRoot(ctx context.Context, cmd string) (string, error) {
+	if t.useExec {
+		return t.runExec(ctx, cmd)
+	}
 	// Trate long commands (e.g. base64 chunks) to avoid flooding logs
 	logCmd := cmd
 	if len(logCmd) > 200 {
@@ -353,6 +368,48 @@ func (t *RootRelayTransport) runAsRoot(ctx context.Context, cmd string) (string,
 
 	slog.Debug("rootRelay command succeeded", "outputLen", len(output.raw))
 	return output.raw, nil
+}
+
+// runExec executes a single remote command over a clean non-PTY SSH exec session.
+func (t *RootRelayTransport) runExec(ctx context.Context, cmd string) (string, error) {
+	if err := ctx.Err(); err != nil {
+		return "", &TransferError{Code: ErrorCodeNetwork, Message: "操作已取消"}
+	}
+	session, err := t.sshClient.NewSession()
+	if err != nil {
+		return "", toTransferError(err)
+	}
+	defer func() { go session.Close() }()
+	stop := context.AfterFunc(ctx, func() { _ = session.Close() })
+	defer stop()
+
+	var stdout, stderr bytes.Buffer
+	session.Stdout = &stdout
+	session.Stderr = &stderr
+
+	done := make(chan error, 1)
+	go func() {
+		done <- session.Run(cmd)
+	}()
+
+	select {
+	case <-ctx.Done():
+		_ = session.Close()
+		return "", &TransferError{Code: ErrorCodeNetwork, Message: "操作已取消"}
+	case err := <-done:
+		out := strings.TrimRight(strings.ReplaceAll(stdout.String(), "\r", ""), "\n")
+		if err != nil {
+			errMsg := strings.TrimSpace(stderr.String())
+			if errMsg == "" {
+				errMsg = strings.TrimSpace(out)
+			}
+			if errMsg == "" {
+				errMsg = err.Error()
+			}
+			return "", &TransferError{Code: ErrorCodePermissionDenied, Message: fmt.Sprintf("远端命令执行失败: %s", errMsg)}
+		}
+		return out, nil
+	}
 }
 
 type relayOutput struct {
@@ -489,22 +546,25 @@ func (t *RootRelayTransport) Upload(ctx context.Context, localPath, remotePath s
 	fileName := path.Base(normalizeRemotePath(remotePath))
 	relayPath := relayDir + fileName
 
-	// Try SFTP → SCP → base64 direct upload
-	// Use a short timeout for SFTP/SCP attempts so we can fallback to base64
-	// if they hang (SCP through bastion can hang indefinitely on ack).
-	relayCtx, relayCancel := context.WithTimeout(ctx, 15*time.Second)
-	defer relayCancel()
-
+	// Try SFTP → SCP → base64 direct upload.
+	// Handshake/startup timeouts are enforced inside DialSFTP and SCPTransport
+	// so large-file streaming is never killed by a fixed total timeout.
 	emitStep(progress, "正在上传到中转目录...")
 	sftpTr := NewSFTPTransport(t.sshClient)
-	res, err := sftpTr.Upload(relayCtx, localPath, relayPath, progress)
+	res, err := sftpTr.Upload(ctx, localPath, relayPath, progress)
 	if err != nil {
+		if ctx.Err() != nil {
+			return TransferResult{}, err
+		}
 		slog.Debug("rootRelay SFTP upload to relay failed", "error", err)
 		// SFTP failed, fallback to SCP
 		emitStep(progress, "SFTP 不可用，切换 SCP 上传...")
 		scpTr := NewSCPTransport(t.sshClient)
-		res, err = scpTr.Upload(relayCtx, localPath, relayPath, progress)
+		res, err = scpTr.Upload(ctx, localPath, relayPath, progress)
 		if err != nil {
+			if ctx.Err() != nil {
+				return TransferResult{}, err
+			}
 			// Both SFTP and SCP failed, fallback to base64 direct upload via su
 			emitStep(progress, "SFTP/SCP 均不可用，使用 base64 直传...")
 			slog.Debug("rootRelay SFTP/SCP both failed, falling back to base64 direct mode")
@@ -597,21 +657,24 @@ func (t *RootRelayTransport) Download(ctx context.Context, remotePath, localPath
 		return TransferResult{}, err
 	}
 
-	// Download from relay via SFTP (as normal user), fallback to SCP, then base64
-	// Use a short timeout for SFTP/SCP attempts so we can fallback to base64
-	// if they hang (SCP through bastion can hang indefinitely on ack).
-	relayCtx, relayCancel := context.WithTimeout(ctx, 15*time.Second)
-	defer relayCancel()
-
+	// Download from relay via SFTP (as normal user), fallback to SCP, then base64.
+	// Handshake timeouts are bounded inside DialSFTP and SCPTransport without capping
+	// large-file streaming duration.
 	emitStep(progress, "正在下载到本地...")
 	sftpTr := NewSFTPTransport(t.sshClient)
-	res, err := sftpTr.Download(relayCtx, relayPath, localPath, progress)
+	res, err := sftpTr.Download(ctx, relayPath, localPath, progress)
 	if err != nil {
+		if ctx.Err() != nil {
+			return TransferResult{}, err
+		}
 		// SFTP failed, fallback to SCP
 		emitStep(progress, "SFTP 不可用，切换 SCP 下载...")
 		scpTr := NewSCPTransport(t.sshClient)
-		res, err = scpTr.Download(relayCtx, relayPath, localPath, progress)
+		res, err = scpTr.Download(ctx, relayPath, localPath, progress)
 		if err != nil {
+			if ctx.Err() != nil {
+				return TransferResult{}, err
+			}
 			// Both SFTP and SCP failed, fallback to base64 direct download
 			emitStep(progress, "SFTP/SCP 均不可用，使用 base64 直传下载...")
 			slog.Debug("rootRelay SFTP/SCP download both failed, falling back to base64 direct mode")
@@ -763,51 +826,84 @@ func (t *RootRelayTransport) DownloadTree(ctx context.Context, remoteDir, localD
 	return res, err
 }
 
-// List lists directory contents via su.
+// List lists directory contents via shell (su root or direct login user).
 func (t *RootRelayTransport) List(ctx context.Context, remotePath string) ([]Entry, error) {
 	p := normalizeRemotePath(remotePath)
 	slog.Debug("rootRelay listing directory", "path", p)
 
-	// Try find -printf first (more reliable), fall back to ls
-	// Note: %T@ is modification time as seconds.nanoseconds since epoch (NOT %Y which is link type)
+	// Primary path: GNU find with -H (dereference target path if it is a symlink),
+	// -mindepth 1 (exclude the directory itself so it never appears as a phantom child),
+	// -maxdepth 1 (direct children only), and %Y (dereferenced single-char file type:
+	// d/f/l/N/...; NOT %F which is filesystem type like ext4/xfs).
 	cmd := fmt.Sprintf(
-		`find %s -maxdepth 1 -printf '%%F\t%%s\t%%T@\t%%u\t%%g\t%%f\n' 2>/dev/null`,
+		`find -H %s -mindepth 1 -maxdepth 1 -printf '%%Y\t%%s\t%%T@\t%%u\t%%g\t%%f\n' 2>/dev/null`,
 		shellSingleQuote(p),
 	)
-	output, err := t.runAsRoot(ctx, cmd)
-	if err != nil {
-		return nil, err
-	}
-
-	entries := parseFindOutput(output)
-	if entries != nil {
-		// Filter out empty name (the directory itself from find)
-		filtered := make([]Entry, 0, len(entries))
-		for _, e := range entries {
-			if e.Name != "" {
-				if e.Path == "" {
-					e.Path = joinRemote(p, e.Name)
-				}
-				filtered = append(filtered, e)
-			}
+	output, findErr := t.runAsRoot(ctx, cmd)
+	if findErr == nil {
+		if strings.TrimSpace(output) == "" {
+			// Command succeeded with empty output: valid empty directory.
+			return []Entry{}, nil
 		}
-		return filtered, nil
+		if entries := parseFindOutput(output); entries != nil {
+			for i := range entries {
+				if entries[i].Path == "" {
+					entries[i].Path = joinRemote(p, entries[i].Name)
+				}
+			}
+			return entries, nil
+		}
+	} else {
+		// Propagate auth/network/cancel errors immediately without masking them behind ls fallback.
+		if ctx.Err() != nil {
+			return nil, findErr
+		}
+		if te, ok := findErr.(*TransferError); ok && (te.Code == ErrorCodeAuthFailed || te.Code == ErrorCodeNetwork) {
+			return nil, findErr
+		}
 	}
 
-	// Fall back to ls parsing
-	lsCmd := fmt.Sprintf(`ls -la --time-style=long-iso %s`, shellSingleQuote(p))
-	lsOutput, err := t.runAsRoot(ctx, lsCmd)
+	// Fallback for non-GNU find (e.g. BusyBox/BSD):
+	// 1) Try `ls -laL --time-style=long-iso` first so symlinks to directories resolve as `d`;
+	// 2) Fall back to `ls -laH --time-style=long-iso` (handles directories containing broken symlinks);
+	// 3) Fall back to POSIX `ls -laH` when `--time-style` is unsupported.
+	lsCandidates := []string{
+		fmt.Sprintf(`ls -laL --time-style=long-iso %s 2>/dev/null`, shellSingleQuote(p)),
+		fmt.Sprintf(`ls -laH --time-style=long-iso %s 2>/dev/null`, shellSingleQuote(p)),
+		fmt.Sprintf(`ls -laH %s`, shellSingleQuote(p)),
+	}
+	var (
+		lsOutput string
+		err      error
+	)
+	for _, lsCmd := range lsCandidates {
+		lsOutput, err = t.runAsRoot(ctx, lsCmd)
+		if err == nil {
+			break
+		}
+		if ctx.Err() != nil {
+			return nil, err
+		}
+		if te, ok := err.(*TransferError); ok && (te.Code == ErrorCodeAuthFailed || te.Code == ErrorCodeNetwork) {
+			return nil, err
+		}
+	}
 	if err != nil {
 		return nil, err
 	}
 	return parseLsOutput(lsOutput, p)
 }
 
-// Stat gets file metadata via su.
+// Stat gets file metadata via shell. Uses stat -L to follow symlinks,
+// falling back to non-dereferencing stat for dangling symlinks.
 func (t *RootRelayTransport) Stat(ctx context.Context, remotePath string) (Entry, error) {
 	p := normalizeRemotePath(remotePath)
 
-	cmd := fmt.Sprintf("stat -c '%%F\t%%s\t%%Y\t%%U\t%%G' %s", shellSingleQuote(p))
+	cmd := fmt.Sprintf(
+		"stat -L -c '%%F\t%%s\t%%Y\t%%U\t%%G' %s 2>/dev/null || stat -c '%%F\t%%s\t%%Y\t%%U\t%%G' %s",
+		shellSingleQuote(p),
+		shellSingleQuote(p),
+	)
 	output, err := t.runAsRoot(ctx, cmd)
 	if err != nil {
 		return Entry{}, err
@@ -1004,18 +1100,34 @@ func extractMarked(output, endMarker string) string {
 	return strings.TrimSpace(strings.ReplaceAll(body, "\r", ""))
 }
 
-// parseFindOutput parses find -printf output: type\tsize\tmodtime\tname
+// parseFindFileType strictly validates GNU find -printf '%Y' / '%y' file type codes.
+// Rejecting unknown tokens (such as filesystem types like "ext4"/"xfs" from %F) prevents
+// silently classifying every directory as a regular file.
+func parseFindFileType(token string) (isDir bool, ok bool) {
+	switch token {
+	case "d":
+		return true, true
+	case "f", "l", "b", "c", "p", "s", "N", "L", "U", "?":
+		return false, true
+	default:
+		return false, false
+	}
+}
+
+// parseFindOutput parses GNU find -printf '%Y\t%s\t%T@\t%u\t%g\t%f\n' output.
+// Returns nil if the output does not strictly conform to the expected format so callers can fall back.
 func parseFindOutput(output string) []Entry {
-	lines := strings.Split(strings.TrimSpace(output), "\n")
-	if len(lines) == 0 {
+	trimmed := strings.Trim(output, "\r\n")
+	if trimmed == "" {
 		return nil
 	}
+	lines := strings.Split(trimmed, "\n")
 
 	entries := make([]Entry, 0, len(lines))
 	hasValid := false
 
 	for _, line := range lines {
-		line = strings.TrimSpace(line)
+		line = strings.TrimRight(line, "\r\n")
 		if line == "" {
 			continue
 		}
@@ -1025,25 +1137,36 @@ func parseFindOutput(output string) []Entry {
 			return nil
 		}
 
-		nameIndex := 3
-		if len(parts) == 6 {
-			nameIndex = 5
-		}
-		name := parts[nameIndex]
-		if name == "" || name == "." || name == ".." {
-			continue
+		isDir, typeOK := parseFindFileType(parts[0])
+		if !typeOK {
+			return nil
 		}
 
-		size, _ := strconv.ParseInt(parts[1], 10, 64)
+		size, err := strconv.ParseInt(parts[1], 10, 64)
+		if err != nil {
+			return nil
+		}
 		// %T@ returns epoch seconds with fractional part (e.g. "1712345678.123456789")
 		// Take only the integer part before the dot
 		modTimeStr := parts[2]
 		if dotIdx := strings.Index(modTimeStr, "."); dotIdx >= 0 {
 			modTimeStr = modTimeStr[:dotIdx]
 		}
-		modTimeSec, _ := strconv.ParseInt(modTimeStr, 10, 64)
+		modTimeSec, err := strconv.ParseInt(modTimeStr, 10, 64)
+		if err != nil {
+			return nil
+		}
 
-		isDir := parts[0] == "directory"
+		nameIndex := 3
+		if len(parts) == 6 {
+			nameIndex = 5
+		}
+		name := parts[nameIndex]
+		hasValid = true
+		if name == "" || name == "." || name == ".." {
+			continue
+		}
+
 		var mode uint32
 		if isDir {
 			mode = 0040755
@@ -1062,7 +1185,6 @@ func parseFindOutput(output string) []Entry {
 			entry.Owner = parts[3]
 			entry.Group = parts[4]
 		}
-		hasValid = true
 		entries = append(entries, entry)
 	}
 
@@ -1072,8 +1194,9 @@ func parseFindOutput(output string) []Entry {
 	return entries
 }
 
-// parseLsOutput parses ls -la --time-style=long-iso output.
-// Format: perms links owner group size YYYY-MM-DD HH:MM name
+// parseLsOutput parses both GNU `ls -la --time-style=long-iso` and POSIX `ls -la` output.
+// GNU long-iso: perms links owner group size YYYY-MM-DD HH:MM name [-> target]
+// POSIX ls:     perms links owner group size Mon DD HH:MM|YYYY name [-> target]
 func parseLsOutput(output, parentPath string) ([]Entry, error) {
 	lines := strings.Split(strings.TrimSpace(output), "\n")
 	entries := make([]Entry, 0, len(lines))
@@ -1084,27 +1207,47 @@ func parseLsOutput(output, parentPath string) ([]Entry, error) {
 			continue
 		}
 
-		// Parse ls -la output: perms links owner group size date time name
 		fields := strings.Fields(line)
-		// long-iso format: perms links owner group size YYYY-MM-DD HH:MM name
-		// Minimum 8 fields
 		if len(fields) < 8 {
 			continue
 		}
 
-		name := strings.Join(fields[7:], " ")
-		if name == "." || name == ".." {
+		perms := fields[0]
+		if len(perms) == 0 {
 			continue
 		}
-
-		perms := fields[0]
 		isDir := perms[0] == 'd'
+		isSymlink := perms[0] == 'l'
 
 		size, _ := strconv.ParseInt(fields[4], 10, 64)
 
-		// Parse time: fields[5]=YYYY-MM-DD, fields[6]=HH:MM
-		timeStr := fields[5] + "T" + fields[6]
-		modTime, _ := time.Parse("2006-01-02T15:04", timeStr)
+		var (
+			modTime time.Time
+			name    string
+		)
+		// Detect GNU long-iso (fields[5] = YYYY-MM-DD, fields[6] = HH:MM) vs POSIX (fields[5..7] = Mon DD HH:MM|YYYY)
+		if t, err := time.Parse("2006-01-02T15:04", fields[5]+"T"+fields[6]); err == nil {
+			modTime = t
+			name = strings.Join(fields[7:], " ")
+		} else if len(fields) >= 9 {
+			if t, err := time.Parse("Jan 2 2006", fields[5]+" "+fields[6]+" "+fields[7]); err == nil {
+				modTime = t
+			} else if t, err := time.Parse("Jan 2 15:04", fields[5]+" "+fields[6]+" "+fields[7]); err == nil {
+				modTime = t.AddDate(time.Now().Year(), 0, 0)
+			}
+			name = strings.Join(fields[8:], " ")
+		} else {
+			continue
+		}
+
+		if isSymlink {
+			if arrowIdx := strings.Index(name, " -> "); arrowIdx >= 0 {
+				name = name[:arrowIdx]
+			}
+		}
+		if name == "" || name == "." || name == ".." {
+			continue
+		}
 
 		var mode uint32
 		if isDir {

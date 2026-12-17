@@ -86,7 +86,6 @@ type App struct {
 	ftLimiters        map[string]*ftLimiter // 每会话传输并发限制（ftMu 保护）
 	relayMu           sync.Mutex
 	relayTransports   map[string]*filetransfer.RootRelayTransport
-	shellTransports   map[string]*filetransfer.RootRelayTransport
 	// sftpUnsupportedCache 记录已确认 SFTP 不可用的会话（relayMu 保护），
 	// 避免每次路径级失败都重新做有界握手探测。
 	sftpUnsupportedCache      map[string]bool
@@ -215,7 +214,6 @@ func NewApp() *App {
 		ftCancels:         make(map[string]context.CancelFunc),
 		ftLimiters:        make(map[string]*ftLimiter),
 		relayTransports:   make(map[string]*filetransfer.RootRelayTransport),
-		shellTransports:   make(map[string]*filetransfer.RootRelayTransport),
 		sessionStates:     make(map[string]*SessionState),
 	}
 
@@ -409,33 +407,23 @@ func (a *App) takeRelayTransports(sessionID string) []*filetransfer.RootRelayTra
 		detached = append(detached, t)
 		delete(a.relayTransports, sessionID)
 	}
-	if t, ok := a.shellTransports[sessionID]; ok {
-		detached = append(detached, t)
-		delete(a.shellTransports, sessionID)
-	}
 	delete(a.sftpUnsupportedCache, sessionID)
 	return detached
 }
 
-// getShellTransport returns a cached RootRelayTransport that executes shell
-// commands on the given SSH client as the connection user (loginUser="" skips
-// su). Root 直连客户端本身就是 root；登录用户则与 scp 的权限视角一致。
-// 绝不 su——登录会话没有可用的 root 密码，su 必然失败且每次空耗十几秒。
-func (a *App) getShellTransport(sessionID string, client *ssh.Client) *filetransfer.RootRelayTransport {
+func (a *App) isSFTPUnsupported(sessionID string) bool {
 	a.relayMu.Lock()
 	defer a.relayMu.Unlock()
+	return a.sftpUnsupportedCache != nil && a.sftpUnsupportedCache[sessionID]
+}
 
-	if a.shellTransports == nil {
-		a.shellTransports = make(map[string]*filetransfer.RootRelayTransport)
+func (a *App) markSFTPUnsupported(sessionID string) {
+	a.relayMu.Lock()
+	if a.sftpUnsupportedCache == nil {
+		a.sftpUnsupportedCache = make(map[string]bool)
 	}
-	if t, ok := a.shellTransports[sessionID]; ok {
-		return t
-	}
-
-	slog.Info("ft getShellTransport created new ShellTransport (direct, no su)", "session", sessionID[:8])
-	t := filetransfer.NewRootRelayTransport(client, "", "")
-	a.shellTransports[sessionID] = t
-	return t
+	a.sftpUnsupportedCache[sessionID] = true
+	a.relayMu.Unlock()
 }
 
 // sftpUnavailable 探测会话的 SFTP 子系统是否确实不可用（按会话缓存结论）。
@@ -443,10 +431,7 @@ func (a *App) getShellTransport(sessionID string, client *ssh.Client) *filetrans
 // 与"文件不存在/权限不足"这类路径级失败（必须原样返回）——上传前的同名
 // 检查对缺失目标必然报错，若不加此门控，每次上传都会误触发 shell 回退。
 func (a *App) sftpUnavailable(sessionID string, client *ssh.Client) bool {
-	a.relayMu.Lock()
-	cached := a.sftpUnsupportedCache != nil && a.sftpUnsupportedCache[sessionID]
-	a.relayMu.Unlock()
-	if cached {
+	if a.isSFTPUnsupported(sessionID) {
 		return true
 	}
 
@@ -460,12 +445,7 @@ func (a *App) sftpUnavailable(sessionID string, client *ssh.Client) bool {
 		// 网络抖动/会话数超限等瞬态错误：不回退也不缓存，原样报错重试。
 		return false
 	}
-	a.relayMu.Lock()
-	if a.sftpUnsupportedCache == nil {
-		a.sftpUnsupportedCache = make(map[string]bool)
-	}
-	a.sftpUnsupportedCache[sessionID] = true
-	a.relayMu.Unlock()
+	a.markSFTPUnsupported(sessionID)
 	return true
 }
 
@@ -474,6 +454,48 @@ func (a *App) sftpUnavailable(sessionID string, client *ssh.Client) bool {
 // root、无 su 开销）；登录身份仅在 SFTP 子系统确认不可用时回退。
 func (a *App) shouldFallBackToShell(sessionID string, client *ssh.Client, identity string) bool {
 	return identity == "root" || a.sftpUnavailable(sessionID, client)
+}
+
+// remoteFS 统一远端目录与文件管理能力（SFTPTransport 与 RootRelayTransport 均实现）。
+type remoteFS interface {
+	List(ctx context.Context, remotePath string) ([]filetransfer.Entry, error)
+	Stat(ctx context.Context, remotePath string) (filetransfer.Entry, error)
+	Mkdir(ctx context.Context, remotePath string) error
+	Rename(ctx context.Context, oldPath, newPath string) error
+	Remove(ctx context.Context, remotePath string, recursive bool) error
+	ReadFile(ctx context.Context, remotePath string, maxBytes int64) ([]byte, error)
+	WriteFile(ctx context.Context, remotePath string, content []byte) error
+}
+
+// runRemoteFS 统一收口所有远端 FS 操作的路由与降级策略：
+//   - root-relay 身份：固定走 su PTY shell（relay）；
+//   - 已确认不支持 SFTP 的会话：直接走 shell，跳过无效 SFTP 通道往返；
+//   - 其余会话：先走 SFTP，仅当确认无 SFTP（或 root 身份）时回退 shell。
+func (a *App) runRemoteFS(sessionID string, op func(fs remoteFS) error) error {
+	info, err := a.getTransferClientWithRelay(sessionID)
+	if err != nil {
+		return err
+	}
+	defer info.closeFn()
+
+	if info.identity == "root-relay" {
+		relay := a.getRelayTransport(sessionID)
+		if relay == nil {
+			return &filetransfer.TransferError{Code: filetransfer.ErrorCodeNotFound, Message: "root-relay 传输未就绪"}
+		}
+		return op(relay)
+	}
+
+	if a.isSFTPUnsupported(sessionID) {
+		return op(filetransfer.NewExecShellTransport(info.client))
+	}
+
+	err = op(filetransfer.NewSFTPTransport(info.client))
+	if err != nil && a.shouldFallBackToShell(sessionID, info.client, info.identity) {
+		slog.Debug("remoteFS SFTP failed, falling back to exec shell", "session", sessionID[:8], "error", err)
+		return op(filetransfer.NewExecShellTransport(info.client))
+	}
+	return err
 }
 
 // GetVersion returns the current application version.
@@ -2238,169 +2260,49 @@ func (a *App) LocalCopy(src, dst string) string {
 }
 
 func (a *App) FTRemoteMkdir(sessionID, remotePath string) string {
-	info, err := a.getTransferClientWithRelay(sessionID)
-	if err != nil {
+	if err := a.runRemoteFS(sessionID, func(fs remoteFS) error {
+		return fs.Mkdir(context.Background(), remotePath)
+	}); err != nil {
 		return mustJSON(remoteFSResponse{OK: false, Error: toTransferErr(err)})
-	}
-	defer info.closeFn()
-
-	if info.identity == "root-relay" {
-		relay := a.getRelayTransport(sessionID)
-		if relay == nil {
-			return mustJSON(remoteFSResponse{OK: false, Error: &filetransfer.TransferError{Code: filetransfer.ErrorCodeNotFound, Message: "root-relay 传输未就绪"}})
-		}
-		if err := relay.Mkdir(context.Background(), remotePath); err != nil {
-			return mustJSON(remoteFSResponse{OK: false, Error: toTransferErr(err)})
-		}
-		return mustJSON(remoteFSResponse{OK: true})
-	}
-
-	tr := filetransfer.NewSFTPTransport(info.client)
-	if err := tr.Mkdir(context.Background(), remotePath); err != nil {
-		// SFTP 失败：仅 root 或确认无 SFTP 子系统时回退 shell，否则原样返回。
-		if !a.shouldFallBackToShell(sessionID, info.client, info.identity) {
-			return mustJSON(remoteFSResponse{OK: false, Error: toTransferErr(err)})
-		}
-		shell := a.getShellTransport(sessionID, info.client)
-		if shellErr := shell.Mkdir(context.Background(), remotePath); shellErr != nil {
-			return mustJSON(remoteFSResponse{OK: false, Error: toTransferErr(shellErr)})
-		}
-		return mustJSON(remoteFSResponse{OK: true})
 	}
 	return mustJSON(remoteFSResponse{OK: true})
 }
 
 func (a *App) FTRemoteRename(sessionID, oldPath, newPath string) string {
-	info, err := a.getTransferClientWithRelay(sessionID)
-	if err != nil {
+	if err := a.runRemoteFS(sessionID, func(fs remoteFS) error {
+		return fs.Rename(context.Background(), oldPath, newPath)
+	}); err != nil {
 		return mustJSON(remoteFSResponse{OK: false, Error: toTransferErr(err)})
-	}
-	defer info.closeFn()
-
-	if info.identity == "root-relay" {
-		relay := a.getRelayTransport(sessionID)
-		if relay == nil {
-			return mustJSON(remoteFSResponse{OK: false, Error: &filetransfer.TransferError{Code: filetransfer.ErrorCodeNotFound, Message: "root-relay 传输未就绪"}})
-		}
-		if err := relay.Rename(context.Background(), oldPath, newPath); err != nil {
-			return mustJSON(remoteFSResponse{OK: false, Error: toTransferErr(err)})
-		}
-		return mustJSON(remoteFSResponse{OK: true})
-	}
-
-	tr := filetransfer.NewSFTPTransport(info.client)
-	if err := tr.Rename(context.Background(), oldPath, newPath); err != nil {
-		// SFTP 失败：仅 root 或确认无 SFTP 子系统时回退 shell，否则原样返回。
-		if !a.shouldFallBackToShell(sessionID, info.client, info.identity) {
-			return mustJSON(remoteFSResponse{OK: false, Error: toTransferErr(err)})
-		}
-		shell := a.getShellTransport(sessionID, info.client)
-		if shellErr := shell.Rename(context.Background(), oldPath, newPath); shellErr != nil {
-			return mustJSON(remoteFSResponse{OK: false, Error: toTransferErr(shellErr)})
-		}
-		return mustJSON(remoteFSResponse{OK: true})
 	}
 	return mustJSON(remoteFSResponse{OK: true})
 }
 
 func (a *App) FTRemoteRemove(sessionID, remotePath string) string {
-	info, err := a.getTransferClientWithRelay(sessionID)
-	if err != nil {
+	if err := a.runRemoteFS(sessionID, func(fs remoteFS) error {
+		return fs.Remove(context.Background(), remotePath, true)
+	}); err != nil {
 		return mustJSON(remoteFSResponse{OK: false, Error: toTransferErr(err)})
-	}
-	defer info.closeFn()
-
-	if info.identity == "root-relay" {
-		relay := a.getRelayTransport(sessionID)
-		if relay == nil {
-			return mustJSON(remoteFSResponse{OK: false, Error: &filetransfer.TransferError{Code: filetransfer.ErrorCodeNotFound, Message: "root-relay 传输未就绪"}})
-		}
-		if err := relay.Remove(context.Background(), remotePath, true); err != nil {
-			return mustJSON(remoteFSResponse{OK: false, Error: toTransferErr(err)})
-		}
-		return mustJSON(remoteFSResponse{OK: true})
-	}
-
-	tr := filetransfer.NewSFTPTransport(info.client)
-	if err := tr.Remove(context.Background(), remotePath, true); err != nil {
-		// SFTP 失败：仅 root 或确认无 SFTP 子系统时回退 shell，否则原样返回。
-		if !a.shouldFallBackToShell(sessionID, info.client, info.identity) {
-			return mustJSON(remoteFSResponse{OK: false, Error: toTransferErr(err)})
-		}
-		shell := a.getShellTransport(sessionID, info.client)
-		if shellErr := shell.Remove(context.Background(), remotePath, true); shellErr != nil {
-			return mustJSON(remoteFSResponse{OK: false, Error: toTransferErr(shellErr)})
-		}
-		return mustJSON(remoteFSResponse{OK: true})
 	}
 	return mustJSON(remoteFSResponse{OK: true})
 }
 
 func (a *App) FTRemoteReadFile(sessionID, remotePath string, maxBytes int64) string {
-	info, err := a.getTransferClientWithRelay(sessionID)
-	if err != nil {
+	var b []byte
+	if err := a.runRemoteFS(sessionID, func(fs remoteFS) error {
+		var err error
+		b, err = fs.ReadFile(context.Background(), remotePath, maxBytes)
+		return err
+	}); err != nil {
 		return mustJSON(remoteFSResponse{OK: false, Error: toTransferErr(err)})
-	}
-	defer info.closeFn()
-
-	if info.identity == "root-relay" {
-		relay := a.getRelayTransport(sessionID)
-		if relay == nil {
-			return mustJSON(remoteFSResponse{OK: false, Error: &filetransfer.TransferError{Code: filetransfer.ErrorCodeNotFound, Message: "root-relay 传输未就绪"}})
-		}
-		b, err := relay.ReadFile(context.Background(), remotePath, maxBytes)
-		if err != nil {
-			return mustJSON(remoteFSResponse{OK: false, Error: toTransferErr(err)})
-		}
-		return mustJSON(remoteFSResponse{OK: true, Content: string(b)})
-	}
-
-	tr := filetransfer.NewSFTPTransport(info.client)
-	b, err := tr.ReadFile(context.Background(), remotePath, maxBytes)
-	if err != nil {
-		// SFTP 失败：仅 root 或确认无 SFTP 子系统时回退 shell，否则原样返回。
-		if !a.shouldFallBackToShell(sessionID, info.client, info.identity) {
-			return mustJSON(remoteFSResponse{OK: false, Error: toTransferErr(err)})
-		}
-		shell := a.getShellTransport(sessionID, info.client)
-		content, shellErr := shell.ReadFile(context.Background(), remotePath, maxBytes)
-		if shellErr != nil {
-			return mustJSON(remoteFSResponse{OK: false, Error: toTransferErr(shellErr)})
-		}
-		return mustJSON(remoteFSResponse{OK: true, Content: string(content)})
 	}
 	return mustJSON(remoteFSResponse{OK: true, Content: string(b)})
 }
 
 func (a *App) FTRemoteWriteFile(sessionID, remotePath string, content string) string {
-	info, err := a.getTransferClientWithRelay(sessionID)
-	if err != nil {
+	if err := a.runRemoteFS(sessionID, func(fs remoteFS) error {
+		return fs.WriteFile(context.Background(), remotePath, []byte(content))
+	}); err != nil {
 		return mustJSON(remoteFSResponse{OK: false, Error: toTransferErr(err)})
-	}
-	defer info.closeFn()
-
-	if info.identity == "root-relay" {
-		relay := a.getRelayTransport(sessionID)
-		if relay == nil {
-			return mustJSON(remoteFSResponse{OK: false, Error: &filetransfer.TransferError{Code: filetransfer.ErrorCodeNotFound, Message: "root-relay 传输未就绪"}})
-		}
-		if err := relay.WriteFile(context.Background(), remotePath, []byte(content)); err != nil {
-			return mustJSON(remoteFSResponse{OK: false, Error: toTransferErr(err)})
-		}
-		return mustJSON(remoteFSResponse{OK: true})
-	}
-
-	tr := filetransfer.NewSFTPTransport(info.client)
-	if err := tr.WriteFile(context.Background(), remotePath, []byte(content)); err != nil {
-		// SFTP 失败：仅 root 或确认无 SFTP 子系统时回退 shell，否则原样返回。
-		if !a.shouldFallBackToShell(sessionID, info.client, info.identity) {
-			return mustJSON(remoteFSResponse{OK: false, Error: toTransferErr(err)})
-		}
-		shell := a.getShellTransport(sessionID, info.client)
-		if shellErr := shell.WriteFile(context.Background(), remotePath, []byte(content)); shellErr != nil {
-			return mustJSON(remoteFSResponse{OK: false, Error: toTransferErr(shellErr)})
-		}
-		return mustJSON(remoteFSResponse{OK: true})
 	}
 	return mustJSON(remoteFSResponse{OK: true})
 }
@@ -2506,37 +2408,15 @@ func (a *App) FTList(sessionID, remotePath string) string {
 	return a.ftListContext(context.Background(), sessionID, remotePath)
 }
 func (a *App) ftListContext(ctx context.Context, sessionID, remotePath string) string {
-	info, err := a.getTransferClientWithRelay(sessionID)
-	if err != nil {
-		return mustJSON(ftResponse{OK: false, Error: toTransferErr(err)})
-	}
-	defer info.closeFn()
-
-	slog.Debug("ftList session listing directory", "session", sessionID[:8], "path", remotePath, "identity", info.identity)
-
 	var entries []filetransfer.Entry
-	if info.identity == "root-relay" {
-		relay := a.getRelayTransport(sessionID)
-		if relay == nil {
-			slog.Debug("ftList session root-relay transport not ready", "session", sessionID[:8])
-			return mustJSON(remoteFSResponse{OK: false, Error: &filetransfer.TransferError{Code: filetransfer.ErrorCodeNotFound, Message: "root-relay 传输未就绪"}})
-		}
-		entries, err = relay.List(ctx, remotePath)
-	} else {
-		tr := filetransfer.NewSFTPTransport(info.client)
-		entries, err = tr.List(ctx, remotePath)
-		// SFTP 失败：仅 root 或确认无 SFTP 子系统时回退 shell，否则原样返回
-		// （路径级失败回退会把上传前的同名检查等高频路径拖进 shell 往返）。
-		if err != nil && a.shouldFallBackToShell(sessionID, info.client, info.identity) {
-			slog.Debug("ftList session SFTP list failed, falling back to shell", "session", sessionID[:8], "error", err)
-			shell := a.getShellTransport(sessionID, info.client)
-			entries, err = shell.List(ctx, remotePath)
-		}
-	}
+	err := a.runRemoteFS(sessionID, func(fs remoteFS) error {
+		var err error
+		entries, err = fs.List(ctx, remotePath)
+		return err
+	})
 	if err != nil {
 		slog.Error("ftList session list directory failed", "session", sessionID[:8], "error", err)
-		te := toTransferErr(err)
-		return mustJSON(ftResponse{OK: false, Error: te})
+		return mustJSON(ftResponse{OK: false, Error: toTransferErr(err)})
 	}
 	slog.Debug("ftList session list directory succeeded", "session", sessionID[:8], "entries", len(entries))
 	return mustJSON(ftResponse{OK: true, Entries: entries})
@@ -2546,31 +2426,14 @@ func (a *App) FTStat(sessionID, remotePath string) string {
 	return a.ftStatContext(context.Background(), sessionID, remotePath)
 }
 func (a *App) ftStatContext(ctx context.Context, sessionID, remotePath string) string {
-	info, err := a.getTransferClientWithRelay(sessionID)
+	var entry filetransfer.Entry
+	err := a.runRemoteFS(sessionID, func(fs remoteFS) error {
+		var err error
+		entry, err = fs.Stat(ctx, remotePath)
+		return err
+	})
 	if err != nil {
 		return mustJSON(ftResponse{OK: false, Error: toTransferErr(err)})
-	}
-	defer info.closeFn()
-
-	var entry filetransfer.Entry
-	if info.identity == "root-relay" {
-		relay := a.getRelayTransport(sessionID)
-		if relay == nil {
-			return mustJSON(remoteFSResponse{OK: false, Error: &filetransfer.TransferError{Code: filetransfer.ErrorCodeNotFound, Message: "root-relay 传输未就绪"}})
-		}
-		entry, err = relay.Stat(ctx, remotePath)
-	} else {
-		tr := filetransfer.NewSFTPTransport(info.client)
-		entry, err = tr.Stat(ctx, remotePath)
-		// SFTP 失败：仅 root 或确认无 SFTP 子系统时回退 shell，否则原样返回。
-		if err != nil && a.shouldFallBackToShell(sessionID, info.client, info.identity) {
-			shell := a.getShellTransport(sessionID, info.client)
-			entry, err = shell.Stat(ctx, remotePath)
-		}
-	}
-	if err != nil {
-		te := toTransferErr(err)
-		return mustJSON(ftResponse{OK: false, Error: te})
 	}
 	return mustJSON(ftResponse{OK: true, Entry: &entry})
 }
@@ -2658,12 +2521,10 @@ func (a *App) FTCheck(sessionID string) string {
 
 	te := toTransferErr(sftpErr)
 	slog.Debug("ftCheck sftp check failed", "session", sessionID[:8], "code", te.Code, "error", sftpErr)
+	if te != nil && te.Code == filetransfer.ErrorCodeSFTPNotSupported {
+		a.markSFTPUnsupported(sessionID)
+	}
 	if te != nil && (te.Code == filetransfer.ErrorCodeSFTPNotSupported || te.Code == filetransfer.ErrorCodeUnknown || te.Code == filetransfer.ErrorCodeNetwork) {
-		// Root identity can manage files via shell commands even without SFTP
-		if info.identity == "root" {
-			slog.Debug("ftCheck root identity, sftp unavailable but shell available", "session", sessionID[:8])
-			return mustJSON(ftResponse{OK: true, Message: "sftp(root)"})
-		}
 		scpTr := filetransfer.NewSCPTransport(c)
 		ok, _, err := scpTr.Check(context.Background())
 		if err != nil {
@@ -2969,42 +2830,59 @@ func (a *App) startFileTransferTaskContext(parent context.Context, sessionID, op
 		c := taskInfo.client
 		identity := taskInfo.identity
 
-		slog.Debug("ft task using normal mode", "task", taskID[:8], "identity", identity, "op", op)
-		sftpTr := filetransfer.NewSFTPTransport(c)
-		if op == "upload" {
-			res, opErr = sftpTr.Upload(ctx, localPath, remotePath, progressFn)
-		} else {
-			res, opErr = sftpTr.Download(ctx, remotePath, localPath, progressFn)
-		}
-
-		usedTransport := "sftp"
+		usedTransport := "sftp(login)"
 		if identity == "root" {
 			usedTransport = "sftp(root)"
-		} else {
-			usedTransport = "sftp(login)"
 		}
 
-		if opErr != nil && ctx.Err() == nil {
-			te := toTransferErr(opErr)
-			slog.Debug("ft task sftp failed, trying scp fallback", "task", taskID[:8], "code", te.Code)
-			if te != nil && (te.Code == filetransfer.ErrorCodeSFTPNotSupported || (observer == nil && (te.Code == filetransfer.ErrorCodeUnknown || te.Code == filetransfer.ErrorCodeNetwork))) {
-				scpTr := filetransfer.NewSCPTransport(c)
-				ok, _, checkErr := scpTr.Check(ctx)
-				if checkErr == nil && ok {
-					if op == "upload" {
-						res, opErr = scpTr.Upload(ctx, localPath, remotePath, progressFn)
-					} else {
-						res, opErr = scpTr.Download(ctx, remotePath, localPath, progressFn)
+		// 若已确认该会话无 SFTP 子系统，直接走 SCP，避免每次传输先发起必败的 SFTP 握手。
+		if a.isSFTPUnsupported(sessionID) {
+			slog.Debug("ft task sftp known unsupported, using scp directly", "task", taskID[:8], "identity", identity, "op", op)
+			scpTr := filetransfer.NewSCPTransport(c)
+			if op == "upload" {
+				res, opErr = scpTr.Upload(ctx, localPath, remotePath, progressFn)
+			} else {
+				res, opErr = scpTr.Download(ctx, remotePath, localPath, progressFn)
+			}
+			if identity == "root" {
+				usedTransport = "scp(root)"
+			} else {
+				usedTransport = "scp(login)"
+			}
+		} else {
+			slog.Debug("ft task using normal mode", "task", taskID[:8], "identity", identity, "op", op)
+			sftpTr := filetransfer.NewSFTPTransport(c)
+			if op == "upload" {
+				res, opErr = sftpTr.Upload(ctx, localPath, remotePath, progressFn)
+			} else {
+				res, opErr = sftpTr.Download(ctx, remotePath, localPath, progressFn)
+			}
+
+			if opErr != nil && ctx.Err() == nil {
+				te := toTransferErr(opErr)
+				if te != nil && te.Code == filetransfer.ErrorCodeSFTPNotSupported {
+					a.markSFTPUnsupported(sessionID)
+				}
+				slog.Debug("ft task sftp failed, trying scp fallback", "task", taskID[:8], "code", te.Code)
+				if te != nil && (te.Code == filetransfer.ErrorCodeSFTPNotSupported || (observer == nil && (te.Code == filetransfer.ErrorCodeUnknown || te.Code == filetransfer.ErrorCodeNetwork))) {
+					scpTr := filetransfer.NewSCPTransport(c)
+					ok, _, checkErr := scpTr.Check(ctx)
+					if checkErr == nil && ok {
+						if op == "upload" {
+							res, opErr = scpTr.Upload(ctx, localPath, remotePath, progressFn)
+						} else {
+							res, opErr = scpTr.Download(ctx, remotePath, localPath, progressFn)
+						}
+						if identity == "root" {
+							usedTransport = "scp(root)"
+						} else {
+							usedTransport = "scp(login)"
+						}
+					} else if checkErr == nil && !ok && te.Code == filetransfer.ErrorCodeSFTPNotSupported {
+						opErr = &filetransfer.TransferError{Code: filetransfer.ErrorCodeSFTPNotSupported, Message: "对端未开启 SFTP，且未安装 scp"}
+					} else if checkErr != nil {
+						opErr = checkErr
 					}
-					if identity == "root" {
-						usedTransport = "scp(root)"
-					} else {
-						usedTransport = "scp(login)"
-					}
-				} else if checkErr == nil && !ok && te.Code == filetransfer.ErrorCodeSFTPNotSupported {
-					opErr = &filetransfer.TransferError{Code: filetransfer.ErrorCodeSFTPNotSupported, Message: "对端未开启 SFTP，且未安装 scp"}
-				} else if checkErr != nil {
-					opErr = checkErr
 				}
 			}
 		}

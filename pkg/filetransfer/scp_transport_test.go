@@ -38,8 +38,12 @@ func TestSCP_UploadDownload_HappyPath(t *testing.T) {
 		t.Fatalf("write local: %v", err)
 	}
 
-	if _, err := tr.Upload(ctx, localSrc, "a.txt", nil); err != nil {
+	var lastProgress Progress
+	if _, err := tr.Upload(ctx, localSrc, "a.txt", func(p Progress) { lastProgress = p }); err != nil {
 		t.Fatalf("upload: %v", err)
+	}
+	if lastProgress.BytesDone != 5 || lastProgress.BytesTotal != 5 {
+		t.Fatalf("upload progress = %+v, want 5/5", lastProgress)
 	}
 
 	localDst := filepath.Join(t.TempDir(), "b.txt")

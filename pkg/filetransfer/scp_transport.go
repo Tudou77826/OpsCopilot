@@ -12,9 +12,22 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	"golang.org/x/crypto/ssh"
 )
+
+// scpHandshakeTimeout bounds SCP session start and protocol header/ack handshake,
+// while scpTailTimeout bounds final disk-flush ACK and post-EOF exit wait.
+// Neither caps large-file streaming duration.
+const (
+	scpHandshakeTimeout = 15 * time.Second
+	scpTailTimeout      = 60 * time.Second
+)
+
+func withSCPPhaseTimeout(ctx context.Context, d time.Duration) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(ctx, d)
+}
 
 type SCPTransport struct {
 	client *ssh.Client
@@ -80,16 +93,20 @@ func (t *SCPTransport) Upload(ctx context.Context, localPath, remotePath string,
 	var stderr bytes.Buffer
 	session.Stderr = &stderr
 
+	// Bound session start & protocol handshake without capping streaming duration.
+	hsCtx, hsCancel := withSCPPhaseTimeout(ctx, scpHandshakeTimeout)
+	defer hsCancel()
+
 	// session.Start sends an exec request with wantReply=true, which blocks
 	// if the remote is unresponsive (e.g. SCP through bastion). Wrap with context.
-	if err := startSessionContext(ctx, session, cmd); err != nil {
+	if err := startSessionContext(hsCtx, session, cmd); err != nil {
 		return TransferResult{}, err
 	}
 
 	br := bufio.NewReader(stdout)
 	bw := bufio.NewWriter(stdin)
 
-	if err := readSCPAckContext(ctx, br); err != nil {
+	if err := readSCPAckContext(hsCtx, br); err != nil {
 		return TransferResult{}, err
 	}
 
@@ -100,9 +117,10 @@ func (t *SCPTransport) Upload(ctx context.Context, localPath, remotePath string,
 	if err := bw.Flush(); err != nil {
 		return TransferResult{}, toTransferError(err)
 	}
-	if err := readSCPAckContext(ctx, br); err != nil {
+	if err := readSCPAckContext(hsCtx, br); err != nil {
 		return TransferResult{}, err
 	}
+	hsCancel()
 
 	n, err := copyWithProgress(ctx, bw, f, size, progress)
 	if err != nil {
@@ -115,11 +133,18 @@ func (t *SCPTransport) Upload(ctx context.Context, localPath, remotePath string,
 		return TransferResult{}, toTransferError(err)
 	}
 
-	if err := readSCPAckContext(ctx, br); err != nil {
+	tailCtx, tailCancel := withSCPPhaseTimeout(ctx, scpTailTimeout)
+	defer tailCancel()
+
+	if err := readSCPAckContext(tailCtx, br); err != nil {
 		return TransferResult{}, err
 	}
 
-	if err := waitSessionContext(ctx, session); err != nil {
+	// OpenSSH scp -t loops waiting for another file header or EOF on stdin.
+	// Close stdin to emit SSH_MSG_CHANNEL_EOF so the remote process exits.
+	_ = stdin.Close()
+
+	if err := waitSessionContext(tailCtx, session); err != nil {
 		if stderr.Len() > 0 {
 			return TransferResult{}, &TransferError{Code: ErrorCodeUnknown, Message: strings.TrimSpace(stderr.String())}
 		}
@@ -159,27 +184,31 @@ func (t *SCPTransport) Download(ctx context.Context, remotePath, localPath strin
 	var stderr bytes.Buffer
 	session.Stderr = &stderr
 
+	hsCtx, hsCancel := withSCPPhaseTimeout(ctx, scpHandshakeTimeout)
+	defer hsCancel()
+
 	// session.Start sends an exec request with wantReply=true, which blocks
 	// if the remote is unresponsive (e.g. SCP through bastion). Wrap with context.
-	if err := startSessionContext(ctx, session, cmd); err != nil {
+	if err := startSessionContext(hsCtx, session, cmd); err != nil {
 		return TransferResult{}, err
 	}
 
 	br := bufio.NewReader(stdout)
 	bw := bufio.NewWriter(stdin)
 
-	if err := writeSCPAckContext(ctx, bw); err != nil {
+	if err := writeSCPAckContext(hsCtx, bw); err != nil {
 		return TransferResult{}, toTransferError(err)
 	}
 
-	h, err := readSCPHeaderContext(ctx, br)
+	h, err := readSCPHeaderContext(hsCtx, br)
 	if err != nil {
 		return TransferResult{}, err
 	}
 
-	if err := writeSCPAckContext(ctx, bw); err != nil {
+	if err := writeSCPAckContext(hsCtx, bw); err != nil {
 		return TransferResult{}, toTransferError(err)
 	}
+	hsCancel()
 
 	lp := filepath.Clean(localPath)
 	if err := os.MkdirAll(filepath.Dir(lp), 0755); err != nil {
@@ -197,6 +226,9 @@ func (t *SCPTransport) Download(ctx context.Context, remotePath, localPath strin
 		return TransferResult{}, err
 	}
 
+	tailCtx, tailCancel := withSCPPhaseTimeout(ctx, scpTailTimeout)
+	defer tailCancel()
+
 	// Read trailing byte (end-of-file marker from scp)
 	{
 		doneCh := make(chan error, 1)
@@ -205,7 +237,7 @@ func (t *SCPTransport) Download(ctx context.Context, remotePath, localPath strin
 			doneCh <- err
 		}()
 		select {
-		case <-ctx.Done():
+		case <-tailCtx.Done():
 			return TransferResult{}, &TransferError{Code: ErrorCodeNetwork, Message: "操作已取消"}
 		case err := <-doneCh:
 			if err != nil {
@@ -214,11 +246,13 @@ func (t *SCPTransport) Download(ctx context.Context, remotePath, localPath strin
 		}
 	}
 
-	if err := writeSCPAckContext(ctx, bw); err != nil {
+	if err := writeSCPAckContext(tailCtx, bw); err != nil {
 		return TransferResult{}, toTransferError(err)
 	}
 
-	if err := waitSessionContext(ctx, session); err != nil {
+	_ = stdin.Close()
+
+	if err := waitSessionContext(tailCtx, session); err != nil {
 		if stderr.Len() > 0 {
 			return TransferResult{}, &TransferError{Code: ErrorCodeUnknown, Message: strings.TrimSpace(stderr.String())}
 		}

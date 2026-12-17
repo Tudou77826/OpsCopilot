@@ -18,10 +18,10 @@ func TestParseFindOutput(t *testing.T) {
 		hasError bool
 	}{
 		{
-			name: "typical directory listing",
-			input: "directory\t4096\t1585405215\t.ssh\n" +
-				"regular file\t1234\t1585405215\t.bashrc\n" +
-				"regular file\t0\t1585405215\t.profile",
+			name: "typical GNU find -printf %Y directory listing",
+			input: "d\t4096\t1585405215.123456\troot\troot\t.ssh\n" +
+				"f\t1234\t1585405215.0\troot\troot\t.bashrc\n" +
+				"f\t0\t1585405215\troot\troot\t.profile",
 			expected: []Entry{
 				{Name: ".ssh", IsDir: true, Size: 4096},
 				{Name: ".bashrc", IsDir: false, Size: 1234},
@@ -30,14 +30,14 @@ func TestParseFindOutput(t *testing.T) {
 		},
 		{
 			name: "filters dot entries",
-			input: "directory\t4096\t1585405215\t.\n" +
-				"directory\t4096\t1585405215\t..",
+			input: "d\t4096\t1585405215\t.\n" +
+				"d\t4096\t1585405215\t..",
 			expected: []Entry{},
 		},
 		{
 			name:  "empty input",
 			input: "",
-			// Empty input returns nil (triggers ls fallback)
+			// Empty input returns nil (caller distinguishes empty dir via command exit status)
 			expected: nil,
 		},
 		{
@@ -46,10 +46,22 @@ func TestParseFindOutput(t *testing.T) {
 			expected: nil,
 		},
 		{
-			name:  "symbolic link",
-			input: "symbolic link\t10\t1585405215\tlink_to_file",
+			name:     "rejects filesystem type from accidental %F (ext4/xfs)",
+			input:    "ext4\t4096\t1585405215\troot\troot\toss\next4\t1234\t1585405215\troot\troot\tfile.txt",
+			expected: nil,
+		},
+		{
+			name:  "broken symbolic link (%Y = N) treated as non-dir",
+			input: "N\t10\t1585405215\troot\troot\tbroken_link",
 			expected: []Entry{
-				{Name: "link_to_file", IsDir: false, Size: 10},
+				{Name: "broken_link", IsDir: false, Size: 10},
+			},
+		},
+		{
+			name:  "preserves trailing spaces in filename",
+			input: "f\t42\t1585405215\troot\troot\tfile with space ",
+			expected: []Entry{
+				{Name: "file with space ", IsDir: false, Size: 42},
 			},
 		},
 	}
@@ -83,7 +95,7 @@ func TestParseFindOutput(t *testing.T) {
 }
 
 func TestParseFindOutput_ModTime(t *testing.T) {
-	input := "regular file\t1234\t1709251200\ttestfile.txt"
+	input := "f\t1234\t1709251200.987654\troot\troot\ttestfile.txt"
 	result := parseFindOutput(input)
 	if len(result) != 1 {
 		t.Fatalf("expected 1 entry, got %d", len(result))
@@ -91,6 +103,30 @@ func TestParseFindOutput_ModTime(t *testing.T) {
 	expected := time.Unix(1709251200, 0)
 	if !result[0].ModTime.Equal(expected) {
 		t.Errorf("ModTime = %v, want %v", result[0].ModTime, expected)
+	}
+}
+
+func TestParseLsOutput_POSIXAndSymlinkTargetStripped(t *testing.T) {
+	input := `total 12
+drwxr-xr-x  2 root root 4096 Mar 28 10:30 subdir
+-rw-r--r--  1 root root  512 Jan  5  2025 archive.tar.gz
+lrwxrwxrwx  1 root root   11 Mar 28 10:30 current -> /opt/oss/v2`
+
+	result, err := parseLsOutput(input, "/opt")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(result) != 3 {
+		t.Fatalf("expected 3 entries, got %d: %+v", len(result), result)
+	}
+	if result[0].Name != "subdir" || !result[0].IsDir || result[0].Path != "/opt/subdir" {
+		t.Errorf("subdir = %+v", result[0])
+	}
+	if result[1].Name != "archive.tar.gz" || result[1].IsDir {
+		t.Errorf("archive = %+v", result[1])
+	}
+	if result[2].Name != "current" || result[2].Path != "/opt/current" {
+		t.Errorf("symlink name should strip target, got %+v", result[2])
 	}
 }
 
@@ -411,19 +447,84 @@ func TestShellTransport_ListStatAsLoginUser(t *testing.T) {
 	if err != nil {
 		t.Fatalf("List: %v", err)
 	}
-	if len(entries) != 1 {
-		t.Fatalf("List 条目数: got %d, want 1 (hello.txt)", len(entries))
+	if len(entries) != 2 {
+		t.Fatalf("List 条目数: got %d, want 2 (subdir, hello.txt); entries=%+v", len(entries), entries)
 	}
-	if entries[0].Name != "hello.txt" || entries[0].IsDir {
-		t.Fatalf("List 结果: %+v", entries[0])
+	if entries[0].Name != "subdir" || !entries[0].IsDir || entries[0].Path != "/data/subdir" {
+		t.Fatalf("List 目录条目错误: %+v", entries[0])
+	}
+	if entries[1].Name != "hello.txt" || entries[1].IsDir || entries[1].Path != "/data/hello.txt" {
+		t.Fatalf("List 文件条目错误: %+v", entries[1])
+	}
+
+	emptyEntries, err := tr.List(ctx, "/empty")
+	if err != nil {
+		t.Fatalf("List empty dir: %v", err)
+	}
+	if len(emptyEntries) != 0 {
+		t.Fatalf("empty dir expected 0 entries, got %+v", emptyEntries)
 	}
 
 	entry, err := tr.Stat(ctx, "/data/hello.txt")
 	if err != nil {
 		t.Fatalf("Stat: %v", err)
 	}
-	if entry.Name != "hello.txt" || entry.Size != 12 {
+	if entry.Name != "hello.txt" || entry.Size != 12 || entry.IsDir {
 		t.Fatalf("Stat 结果: %+v", entry)
+	}
+
+	dirEntry, err := tr.Stat(ctx, "/data/subdir")
+	if err != nil {
+		t.Fatalf("Stat subdir: %v", err)
+	}
+	if dirEntry.Name != "subdir" || !dirEntry.IsDir {
+		t.Fatalf("Stat subdir 结果: %+v", dirEntry)
+	}
+}
+
+func TestExecShellTransport_ListStatWithoutPTY(t *testing.T) {
+	root := t.TempDir()
+	srv := newTestSSHServer(t, testSSHServerOptions{RootDir: root})
+	defer srv.Close()
+
+	client, err := ssh.Dial("tcp", srv.Addr(), srv.ClientConfig())
+	if err != nil {
+		t.Fatalf("ssh dial: %v", err)
+	}
+	defer client.Close()
+
+	tr := NewExecShellTransport(client)
+	defer tr.Close()
+
+	ctx := context.Background()
+	entries, err := tr.List(ctx, "/data")
+	if err != nil {
+		t.Fatalf("exec List: %v", err)
+	}
+	if len(entries) != 2 {
+		t.Fatalf("exec List count = %d, want 2: %+v", len(entries), entries)
+	}
+	if entries[0].Name != "subdir" || !entries[0].IsDir || entries[0].Path != "/data/subdir" {
+		t.Fatalf("exec List dir entry = %+v", entries[0])
+	}
+	if entries[1].Name != "hello.txt" || entries[1].IsDir {
+		t.Fatalf("exec List file entry = %+v", entries[1])
+	}
+
+	empty, err := tr.List(ctx, "/empty")
+	if err != nil {
+		t.Fatalf("exec List empty: %v", err)
+	}
+	if len(empty) != 0 {
+		t.Fatalf("exec List empty = %+v, want empty", empty)
+	}
+
+	st, err := tr.Stat(ctx, "/data/subdir")
+	if err != nil {
+		t.Fatalf("exec Stat subdir: %v", err)
+	}
+	if !st.IsDir {
+		t.Fatalf("exec Stat subdir IsDir = false, want true")
 	}
 }
 

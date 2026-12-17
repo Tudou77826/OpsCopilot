@@ -206,6 +206,15 @@ func (s *testSSHServer) handleSession(ch ssh.Channel, requests <-chan *ssh.Reque
 				return
 			}
 
+			if strings.HasPrefix(cmd, "find ") || strings.HasPrefix(cmd, "ls ") || strings.HasPrefix(cmd, "stat ") {
+				_ = req.Reply(true, nil)
+				if out := shellExec(cmd); out != "" {
+					_, _ = ch.Write([]byte(out + "\n"))
+				}
+				_, _ = ch.SendRequest("exit-status", false, ssh.Marshal(struct{ Status uint32 }{Status: 0}))
+				return
+			}
+
 			_ = req.Reply(true, nil)
 			_, _ = ch.SendRequest("exit-status", false, ssh.Marshal(struct{ Status uint32 }{Status: 127}))
 			return
@@ -299,12 +308,27 @@ func shellExec(line string) string {
 		// 非零 UID：模拟 su 提权失败回落登录用户（verifyRootUID 必须拒绝）
 		return "1000"
 	case strings.Contains(line, "find ") && strings.Contains(line, "-printf"):
-		// find %F %s %T@ %u %g %f 格式的目录列表
-		return "directory\t0\t1700000000.000000000\tu\tu\t.\nfile\t12\t1700000001.000000000\tu\tu\thello.txt"
+		// 严格模拟真实 GNU find 行为：
+		// - 若误用 %F（文件系统类型），返回真实 ext4，暴露静默把目录标成文件的 bug；
+		// - 若漏掉 -mindepth 1，首行会包含目标目录自身（如 preset），暴露幽灵目录 bug；
+		// - 正确使用 -H -mindepth 1 -maxdepth 1 -printf '%Y\t...' 时返回真实单字符类型。
+		if strings.Contains(line, "%F") {
+			return "ext4\t4096\t1700000000.000000000\tu\tu\tdata\next4\t12\t1700000001.000000000\tu\tu\thello.txt"
+		}
+		if !strings.Contains(line, "-mindepth 1") {
+			return "d\t4096\t1700000000.000000000\tu\tu\tdata\nd\t4096\t1700000000.000000000\tu\tu\tsubdir\nf\t12\t1700000001.000000000\tu\tu\thello.txt"
+		}
+		if strings.Contains(line, "'/empty'") {
+			return ""
+		}
+		return "d\t4096\t1700000000.000000000\tu\tu\tsubdir\nf\t12\t1700000001.000000000\tu\tu\thello.txt"
 	case strings.HasPrefix(line, "ls "):
-		return "total 4\ndrwxr-xr-x 2 u u 4096 Jan  1 00:00 .\n-rw-r--r-- 1 u u 12 Jan  1 00:00 hello.txt"
+		return "total 4\ndrwxr-xr-x 2 u u 4096 2026-03-28 10:30 .\ndrwxr-xr-x 2 u u 4096 2026-03-28 10:30 subdir\n-rw-r--r-- 1 u u 12 2026-03-28 10:30 hello.txt"
 	case strings.HasPrefix(line, "stat "):
-		// stat -c '%F\t%s\t%Y\t%U\t%G' 的输出：type\tsize\tmtime\towner\tgroup
+		// stat -L -c '%F\t%s\t%Y\t%U\t%G' 的输出：type\tsize\tmtime\towner\tgroup
+		if strings.Contains(line, "'/data/subdir'") {
+			return "directory\t4096\t1700000000\tu\tu"
+		}
 		return "regular file\t12\t1700000001\tu\tu"
 	default:
 		return ""
@@ -374,46 +398,53 @@ func scpSink(ch ssh.Channel, rootDir, target string) {
 
 	writeAck()
 
-	line, err := br.ReadString('\n')
-	if err != nil {
-		writeErr("read header failed")
-		return
-	}
-	line = strings.TrimSpace(line)
-	if !strings.HasPrefix(line, "C") {
-		writeErr("bad header")
-		return
-	}
-	parts := strings.SplitN(line[1:], " ", 3)
-	if len(parts) != 3 {
-		writeErr("bad header parts")
-		return
-	}
-	size, err := strconv.ParseInt(parts[1], 10, 64)
-	if err != nil {
-		writeErr("bad size")
-		return
-	}
-	name := parts[2]
+	// Real OpenSSH scp -t loops waiting for the next file header or EOF on stdin.
+	// Do not exit after a single file until the client closes stdin.
+	for {
+		line, err := br.ReadString('\n')
+		if err != nil {
+			if err == io.EOF {
+				return
+			}
+			writeErr("read header failed")
+			return
+		}
+		line = strings.TrimSpace(line)
+		if !strings.HasPrefix(line, "C") {
+			writeErr("bad header")
+			return
+		}
+		parts := strings.SplitN(line[1:], " ", 3)
+		if len(parts) != 3 {
+			writeErr("bad header parts")
+			return
+		}
+		size, err := strconv.ParseInt(parts[1], 10, 64)
+		if err != nil {
+			writeErr("bad size")
+			return
+		}
+		name := parts[2]
 
-	writeAck()
+		writeAck()
 
-	b := make([]byte, size)
-	if _, err := io.ReadFull(br, b); err != nil {
-		writeErr("read data failed")
-		return
+		b := make([]byte, size)
+		if _, err := io.ReadFull(br, b); err != nil {
+			writeErr("read data failed")
+			return
+		}
+		_, _ = br.ReadByte()
+
+		dstDir := strings.Trim(target, "'")
+		if dstDir == "" {
+			dstDir = "."
+		}
+		dst := filepath.Join(rootDir, filepath.FromSlash(dstDir), filepath.FromSlash(name))
+		_ = os.MkdirAll(filepath.Dir(dst), 0755)
+		_ = os.WriteFile(dst, b, 0644)
+
+		writeAck()
 	}
-	_, _ = br.ReadByte()
-
-	dstDir := strings.Trim(target, "'")
-	if dstDir == "" {
-		dstDir = "."
-	}
-	dst := filepath.Join(rootDir, filepath.FromSlash(dstDir), filepath.FromSlash(name))
-	_ = os.MkdirAll(filepath.Dir(dst), 0755)
-	_ = os.WriteFile(dst, b, 0644)
-
-	writeAck()
 }
 
 func scpSource(ch ssh.Channel, rootDir, target string) {
