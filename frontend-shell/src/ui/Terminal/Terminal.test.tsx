@@ -37,6 +37,7 @@ vi.mock('@xterm/xterm', () => {
                 onSelectionChange: vi.fn(() => ({ dispose: vi.fn() })),
                 attachCustomKeyEventHandler: vi.fn(),
                 getSelection: vi.fn(() => ''),
+                getSelectionPosition: vi.fn(() => undefined),
                 clearSelection: vi.fn(),
                 paste: vi.fn(),
                 loadAddon: vi.fn(),
@@ -333,5 +334,74 @@ describe('TerminalComponent', () => {
     expect(scrollToLineMock).not.toHaveBeenCalled();
     expect(refreshMock).toHaveBeenCalledWith(0, 23);
     expect(viewport!.scrollTop).toBe(8400);
+  });
+
+  it('clears visible selection on Ctrl+C so subsequent Ctrl+C sends interrupt', () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', {
+        configurable: true,
+        value: { writeText },
+    });
+
+    render(<TerminalComponent id="ctrl-c-visible" />);
+    const term = terminalInstances[0];
+    const keyHandler = term.attachCustomKeyEventHandler.mock.calls[0][0] as (ev: KeyboardEvent) => boolean;
+
+    let selected = 'ERROR timeout';
+    term.getSelection.mockImplementation(() => selected);
+    term.getSelectionPosition.mockImplementation(() => selected ? { start: { x: 0, y: 10 }, end: { x: 13, y: 10 } } : undefined);
+    term.clearSelection.mockImplementation(() => { selected = ''; });
+    term.buffer.active.viewportY = 0;
+
+    const firstEvent = new KeyboardEvent('keydown', { ctrlKey: true, code: 'KeyC', key: 'c', cancelable: true });
+    expect(keyHandler(firstEvent)).toBe(false);
+    expect(firstEvent.defaultPrevented).toBe(true);
+    expect(writeText).toHaveBeenCalledWith('ERROR timeout');
+    expect(term.clearSelection).toHaveBeenCalledTimes(1);
+
+    const secondEvent = new KeyboardEvent('keydown', { ctrlKey: true, code: 'KeyC', key: 'c', cancelable: true });
+    expect(keyHandler(secondEvent)).toBe(true);
+  });
+
+  it('passes Ctrl+C through when stale selection scrolled above viewport', () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', {
+        configurable: true,
+        value: { writeText },
+    });
+
+    render(<TerminalComponent id="ctrl-c-offscreen" />);
+    const term = terminalInstances[0];
+    const keyHandler = term.attachCustomKeyEventHandler.mock.calls[0][0] as (ev: KeyboardEvent) => boolean;
+
+    term.getSelection.mockReturnValue('old log line');
+    term.getSelectionPosition.mockReturnValue({ start: { x: 0, y: 10 }, end: { x: 12, y: 12 } });
+    term.buffer.active.viewportY = 100;
+
+    const event = new KeyboardEvent('keydown', { ctrlKey: true, code: 'KeyC', key: 'c', cancelable: true });
+    expect(keyHandler(event)).toBe(true);
+    expect(writeText).not.toHaveBeenCalled();
+    expect(term.clearSelection).toHaveBeenCalledTimes(1);
+  });
+
+  it('copies selection when multi-line selection partially intersects viewport', () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', {
+        configurable: true,
+        value: { writeText },
+    });
+
+    render(<TerminalComponent id="ctrl-c-partial" />);
+    const term = terminalInstances[0];
+    const keyHandler = term.attachCustomKeyEventHandler.mock.calls[0][0] as (ev: KeyboardEvent) => boolean;
+
+    term.getSelection.mockReturnValue('multi\nline');
+    term.getSelectionPosition.mockReturnValue({ start: { x: 0, y: 95 }, end: { x: 4, y: 102 } });
+    term.buffer.active.viewportY = 100;
+
+    const event = new KeyboardEvent('keydown', { ctrlKey: true, code: 'KeyC', key: 'c', cancelable: true });
+    expect(keyHandler(event)).toBe(false);
+    expect(writeText).toHaveBeenCalledWith('multi\nline');
+    expect(term.clearSelection).toHaveBeenCalledTimes(1);
   });
 });

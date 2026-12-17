@@ -889,12 +889,25 @@ const TerminalComponent = forwardRef<TerminalRef, TerminalProps>(({ id, sessionI
                 return false;
             }
 
-            // Ctrl+C (Copy)
-            if (arg.ctrlKey && arg.code === 'KeyC' && arg.type === 'keydown') {
+            // Ctrl+C：有可见选区时复制并清除选区；无选区或选区已完全滚出可视区时，
+            // 清除残留选区并放行给 xterm 发送 \x03，避免 tail 日志刷屏时无法退出（Issue #90）。
+            if (arg.ctrlKey && !arg.altKey && !arg.metaKey && arg.code === 'KeyC' && arg.type === 'keydown') {
                 const selection = term.getSelection();
                 if (selection) {
-                    navigator.clipboard.writeText(selection);
-                    return false;
+                    const pos = term.getSelectionPosition?.();
+                    const viewportStart = term.buffer.active.viewportY;
+                    const viewportEnd = viewportStart + term.rows - 1;
+                    const isSelectionVisible = !pos || (
+                        Math.max(pos.start.y, pos.end.y) >= viewportStart &&
+                        Math.min(pos.start.y, pos.end.y) <= viewportEnd
+                    );
+                    if (isSelectionVisible) {
+                        arg.preventDefault();
+                        void navigator.clipboard?.writeText(selection);
+                        term.clearSelection();
+                        return false;
+                    }
+                    term.clearSelection();
                 }
             }
 
